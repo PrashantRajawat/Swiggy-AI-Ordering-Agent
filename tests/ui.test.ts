@@ -66,7 +66,7 @@ test("chat onboarding keeps address failures retryable and renders cards without
   const rendered = tree(element("messages"));
   assert.match(rendered,/Test Pizza/);
   assert.match(rendered,/Estimated item total/);
-  assert.match(rendered,/Checkout coming next/);
+  assert.match(rendered,/Search again to review/);
   assert.doesNotMatch(rendered,/"restaurant":/);
   element("onboarding").close();
   streamReply = true;

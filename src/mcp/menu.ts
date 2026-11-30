@@ -64,7 +64,7 @@ export function normalizeMenuPage(raw: unknown): { items: MenuItem[]; page?: num
 export class MenuMcpService {
   constructor(private readonly client: SwiggyMcpClient) {}
   async getRestaurantMenu(restaurantId: string, addressId: string): Promise<MenuItem[]> {
-    if (this.client.isMockMode()) return MOCK_RESTAURANTS.find((r) => r.id === restaurantId)?.items ?? [];
+    if (this.client.isMockMode()) return mockMenu(restaurantId);
     const itemsById = new Map<string, MenuItem>();
     // Bound remote work just as the flat browse endpoint bounds its item count.
     for (let page = 1; page <= 10; page += 1) {
@@ -103,4 +103,11 @@ export function excludeDislikedItems(items: MenuItem[], dislikes: string[]): Men
     const text = `${item.name} ${item.category}`.toLowerCase();
     return !blocked.some((d) => text.includes(d));
   });
+}
+
+
+export function mockMenu(restaurantId: string): MenuItem[] {
+  return (MOCK_RESTAURANTS.find(r => r.id === restaurantId)?.items ?? []).map((item, index) => ({
+    ...item, id: `demo-${restaurantId}-${index}`, requiresCustomization: /pizza/i.test(item.name),
+  }));
 }
