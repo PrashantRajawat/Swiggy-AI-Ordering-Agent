@@ -1,6 +1,6 @@
 import { SwiggyMcpClient } from "./client";
 
-// Checkout has no UI/API route yet. A caller must review the current cart,
+// The web order-placement route remains disabled. A caller must review the current cart,
 // address and payment method with the user before setting confirmed=true.
 export class OrdersMcpService {
   constructor(private readonly client: SwiggyMcpClient) {}

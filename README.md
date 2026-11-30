@@ -2,13 +2,39 @@
 
 A personal food recommendation app with a CLI and a small web UI. It extracts preferences from natural language, searches menus, and compares item combinations within a budget.
 
+## Cart review (phase 2)
+
+New recommendation cards now include **Review order**. Older cards without restaurant/item IDs require a fresh search. Opening a review reads the selected restaurant’s `search_menu` details and does not modify the cart. You can change quantities, remove items, choose required variants, and explicitly confirm the same customizations for multiple units.
+
+Click **Update cart & verify total** to write the selected meal to Swiggy. A non-empty cart from another review requires a replacement popup showing its contents. Confirmation is tied to the cart snapshot and the exact requested selection; a changed cart requires a new confirmation. Updates are serialized per browser session and protected against stale versions and repeated request IDs. Cart writes, flushes, and coupon mutations are never retried automatically.
+
+The app immediately reads `get_food_cart` after each write. The bill displays the returned item subtotal, delivery, taxes/other charges (including packaging when combined by Swiggy), separately returned packaging, actual discount, and payable total. Missing bill fields are not replaced with guessed prices. Totals above the chat budget are highlighted. **Demo mode uses clearly labelled sample charges and a simulated cart.**
+
+Variant IDs use the same legacy/`variantsV2` format returned by Swiggy. Add-ons become selectable only from the live cart’s `valid_addons`, after variants are applied. Changing variants clears previous add-ons. Unknown choices, dependency violations and min/max violations are rejected before a write.
+
+Coupons are fetched for the built cart. The UI shows applicability and terms, disables payment-specific offers in this phase, and applies only a server-returned eligible code. Savings are shown only when a subsequent cart read confirms a positive discount; an auto-suggested code with zero discount is not called “applied.” Coupon-loading failures preserve the cart bill and show a warning.
+
+Reviews expire after 30 minutes and are bound to the browser session, selected address, and current Swiggy connection. Reconnect/restart or address changes require a fresh review. If a write succeeds but its response is interrupted, the review is marked unverified: **Refresh live cart** reconciles its state before any further update. Closing a review does not undo a cart update. No payment or order-placement tool is called in this phase; `/api/order` remains disabled.
+
+Review APIs:
+
+- `POST /api/reviews` — `{chatId, cardId}`; resolves a stored recommendation owned by this session.
+- `GET /api/reviews/:id` — current local draft, without owner/account/internal confirmation fields.
+- `POST /api/reviews/:id/cart` — versioned item quantities/choice IDs and a unique `requestId`; returns `409 REPLACE_CART` when replacement confirmation is needed.
+- `POST /api/reviews/:id/refresh` — read the current Swiggy cart and verify the selection.
+- `POST /api/reviews/:id/coupon` — `{version, requestId, couponCode}`; apply and verify an eligible coupon.
+
+Source: `src/checkout/` handles reviews, validation, normalization and persistence; `src/mcp/cart.ts` adapts Swiggy cart tools and supplies the demo simulation; `public/review.js` renders the review and replacement dialogs.
+
+The tests cover demo API/UI behavior and fixture-driven cart safety. Live tool names and customization payloads were checked against the connected MCP catalogue and [Swiggy’s cart reference](https://mcp.swiggy.com/builders/docs/reference/food/update_food_cart/). Real cart mutations are not performed by automated checks.
+
 ## Chat experience (phase 1)
 
 The web app now opens as **Crave**, a responsive orange-themed chat interface with suggested prompts, a history sidebar, streamed assistant replies, clickable follow-ups, and up to five recommendation cards. There are no required budget/quantity forms in the main flow. The agent carries dish, budget, quantity, diet and exclusions across messages; it defaults to one item/person, asks for a budget when missing, and can choose a ₹350 pizza search when invited to pick anything. Multi-dish requests such as pizza and garlic bread are assembled from one restaurant. Quantity still means menu items rather than inferred portions.
 
 Conversations, selected address, and editable preferences persist in SQLite. Each browser receives a random HttpOnly session cookie; chats and in-memory Swiggy clients are scoped to that session. This is **browser-local identity, not an app account**: clearing cookies loses access to that browser's history, and another browser/device does not share it. Swiggy tokens remain in memory, so reconnect after restarting the server. Web sessions deliberately do not inherit the CLI's environment access token.
 
-The onboarding dialog connects Swiggy and selects an address. Demo mode supports the same chat UI using sample addresses and food. With an OpenAI key, the agent extracts contextual updates and streams model-generated prose; without one, deterministic parsing and text chunks keep demo mode usable. The offline parser supports common prompts/refinements rather than unrestricted language understanding. Cards show menu-based estimates, rating/ETA where available, item quantities and demo discounts. Live coupons, customization, real cart totals, and checkout remain phase 2. The previous direct-order API is disabled so recommendation cards cannot place an unreviewed order.
+The onboarding dialog connects Swiggy and selects an address. Demo mode supports the same chat UI using sample addresses and food. With an OpenAI key, the agent extracts contextual updates and streams model-generated prose; without one, deterministic parsing and text chunks keep demo mode usable. The offline parser supports common prompts/refinements rather than unrestricted language understanding. Cards show menu-based estimates, rating/ETA where available, item quantities and demo discounts. Live coupons, customization and cart totals are available through the review flow above; final order placement remains a later step. The direct-order API remains disabled; cards open a review rather than placing an order.
 
 Preferences without “today”, “tonight”, “this time”, “this order”, or “for now” are remembered automatically. Settings edits apply to new chats. Dietary/allergen filters inspect menu names; they cannot certify ingredients or cross-contamination. Always verify allergies directly with the restaurant.
 
@@ -41,7 +67,7 @@ The recommendation flow is:
 4. Browse open restaurants using `get_restaurant_menu` with restaurant and address IDs. Both flat menus and paginated category menus are supported; duplicate item IDs are merged across categories.
 5. Compare in-stock, priced items and return a recommendation.
 
-Generating recommendations **does not update the cart or place an order**. Live recommendations skip cart-specific coupon requests. Low-level adapters for `get_food_cart`, `update_food_cart`, `fetch_food_coupons`, `place_food_order` and `track_food_order` exist, but checkout is disabled until a verified cart-review flow is implemented. The order adapter requires a confirmation flag; a future checkout flow must first show the actual cart, address, and available payment method to the user.
+Generating recommendations **does not update the cart or place an order**. Live recommendations skip cart-specific coupon requests. Low-level adapters for `get_food_cart`, `update_food_cart`, `fetch_food_coupons`, `place_food_order` and `track_food_order` exist, but order placement remains disabled while the cart-review flow is validated. The order adapter requires a confirmation flag; a future checkout flow must first show the actual cart, address, and available payment method to the user.
 
 ## Setup
 
@@ -104,7 +130,7 @@ This is a **local development application** bound to `127.0.0.1`. The web chat i
 ## Pricing and recommendation limits
 
 - Live prices are **menu-based estimates**, not verified checkout totals. Delivery charges, tax, packaging, variants/add-ons, and coupons are excluded. Responses mark this with `pricingIsEstimate: true`; `subtotal` and `finalPrice` retain their existing field names for compatibility. Final checkout can exceed the entered budget.
-- Live coupon data is cart/restaurant-specific and does not provide the flat discount formula used by the demo optimizer. Demo coupons are never applied to live prices. Verified discounts require a future cart-review flow.
+- Live coupon data is cart/restaurant-specific and does not provide the flat discount formula used by the demo optimizer. Demo coupons are never applied to live prices. Verified discounts are available in the explicit cart-review flow, after a live cart is built.
 - The legacy recommendation API prioritizes estimated price in value mode; premium mode uses taste match, rating and delivery time. The chat ranks a balance of price and rating, with delivery-time refinements. Missing rating/time signals currently use zero internally.
 - Search considers up to 10 restaurants and at most 10 category pages / 150 unique available items per restaurant. Individual categories can also be truncated by Swiggy. Combination enumeration is capped at 20,000 candidates per restaurant, ordered by item price; it is not an exhaustive optimum for large menus.
 - Number of people currently means number of menu items; it does not infer serving sizes.
