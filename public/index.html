@@ -24,6 +24,19 @@
   </main>
   <dialog id="onboarding"><div class="dialog-heading"><span class="brand-mark">c.</span><div><h2>Good food starts here.</h2><p>Connect Swiggy and choose where we’re delivering.</p></div></div><p id="onboarding-status" role="status"></p><button id="onboarding-connect" class="primary">Connect Swiggy</button><div id="address-panel" hidden><label for="address">DELIVER TO</label><select id="address"><option value="">Choose your saved address</option></select><button id="more-addresses" class="subtle" hidden>Load more addresses</button><button id="continue-chat" class="primary">Let’s find something good</button></div><button id="close-onboarding" class="subtle">Close</button></dialog>
   <dialog id="settings"><div class="dialog-title"><h2>Make it your kind of food.</h2><button id="close-settings" class="icon-button" aria-label="Close preferences">×</button></div><p>Saved for future chats. Say “today” to keep a chat preference temporary.</p><form id="settings-form"><label for="saved-budget">Usual budget (₹)</label><input id="saved-budget" type="number" min="1" max="100000" placeholder="Ask me each time"/><label for="saved-diet">Dietary preference</label><select id="saved-diet"><option value="any">No preference</option><option value="vegetarian">Vegetarian</option><option value="vegan">Vegan</option></select><label for="saved-allergies">Allergies (comma separated)</label><input id="saved-allergies" maxlength="500" placeholder="e.g. peanuts, shellfish"/><label for="saved-dislikes">Ingredients you avoid</label><input id="saved-dislikes" maxlength="500" placeholder="e.g. mushrooms, olives"/><p class="settings-note">Menu-name filtering cannot verify ingredients or cross-contamination. Confirm allergies directly with the restaurant.</p><button class="primary" type="submit">Save preferences</button><p id="settings-status" role="status"></p></form></dialog>
+  <dialog id="order-review" class="order-review" aria-labelledby="review-title">
+    <div class="dialog-title"><div><span class="eyebrow">YOUR MEAL, YOUR WAY</span><h2 id="review-title">Review your order</h2></div><button id="close-review" class="icon-button" aria-label="Close order review">×</button></div>
+    <p id="review-address"></p>
+    <div id="review-items"></div>
+    <div id="review-bill"></div>
+    <div id="review-coupons"></div>
+    <p id="review-status" class="review-status" role="status"></p>
+    <div class="review-buttons"><button id="update-review-cart" class="primary">Update cart & verify total</button><button id="refresh-review-cart" class="subtle">Refresh live cart</button></div>
+    <button class="checkout-disabled" disabled>Place order — coming next</button>
+    <p class="settings-note">Updating changes your Swiggy cart. No order or payment is submitted in this phase.</p>
+  </dialog>
+  <dialog id="replace-cart" aria-labelledby="replace-title"><h2 id="replace-title">Replace your existing cart?</h2><p>This meal will replace the items below in your Swiggy cart.</p><div id="existing-cart"></div><div class="review-buttons"><button id="confirm-replace-cart" class="primary">Replace cart & update</button><button id="cancel-replace-cart" class="subtle">Keep existing cart</button></div></dialog>
   <script src="/app.js"></script>
+  <script src="/review.js"></script>
 </body>
 </html>
