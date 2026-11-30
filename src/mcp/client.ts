@@ -36,8 +36,8 @@ export class SwiggyRateLimitError extends SwiggyTransportError {
     this.message = `${source === "upstream" ? "Swiggy rejected the live request (HTTP 429)." : "Live requests are paused after Swiggy returned HTTP 429."} ${resetProvided ? "Swiggy supplied a minimum retry delay." : "Swiggy did not provide a usable reset time; the app is pausing requests as a precaution."} Earliest retry in ${Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))} seconds; recovery is not guaranteed. Your account is still connected. You can continue chatting or update preferences.`;
   }
 }
-const CACHE_TTLS: Record<string, number> = { get_addresses: 300000, search_restaurants: 60000, get_restaurant_menu: 60000 };
-const READ_ONLY_TOOLS = new Set(["get_addresses", "search_restaurants", "get_restaurant_menu", "get_food_cart", "fetch_food_coupons", "track_food_order"]);
+const CACHE_TTLS: Record<string, number> = { search_menu: 60000, get_addresses: 300000, search_restaurants: 60000, get_restaurant_menu: 60000 };
+const READ_ONLY_TOOLS = new Set(["search_menu", "get_addresses", "search_restaurants", "get_restaurant_menu", "get_food_cart", "fetch_food_coupons", "track_food_order"]);
 
 // Swiggy returns its envelope inside MCP structuredContent or JSON text content.
 export function decodeToolResult(raw: unknown): unknown {
@@ -84,6 +84,8 @@ export class SwiggyMcpClient {
   private connection?: Promise<Client>;
   private toolCatalog: Array<{ name: string; inputSchema: unknown }> = [];
   private expiresAt?: number;
+  private accountKey = randomBytes(16).toString("hex");
+  getAccountKey(): string { return this.accountKey; }
   private retryAt = 0;
   private rateLimit?: { operation: string; receivedAt: number; consecutive: number; retryAfterProvided: boolean; requestId?: string };
   private readonly cache = new Map<string, { expires: number; value: unknown }>();
@@ -132,6 +134,7 @@ export class SwiggyMcpClient {
     await this.close();
     this.cache.clear();
     this.inFlight.clear();
+    this.accountKey = randomBytes(16).toString("hex");
     this.config.accessToken = token;
     this.expiresAt = expiresIn ? Date.now() + expiresIn * 1000 : undefined;
   }
