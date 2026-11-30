@@ -193,7 +193,9 @@ function renderCard(card, index) {
     $('message').value = `From ${card.restaurant}, `; $('message').focus();
     $('chat-status').textContent = 'Describe what to change, such as quantity or ingredients. I’ll search again.';
   });
-  const review = node('button', '', 'Checkout coming next'); review.disabled = true;
+  const canReview = Boolean(card.restaurantId && card.items.every(item => item.id));
+  const review = node('button', '', canReview ? 'Review order' : 'Search again to review'); review.disabled = !canReview;
+  review.addEventListener('click', () => { if (!sending) void openReview(card.id); });
   actions.append(edit, review); body.append(actions); article.append(header,body); return article;
 }
 async function sendMessage(text) {

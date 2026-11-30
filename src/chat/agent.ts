@@ -17,7 +17,7 @@ const turnSchema = z.object({
   anything: z.boolean().optional(), cheaper: z.boolean().optional(), addressChange: z.boolean().optional(),
 });
 export interface FoodCard {
-  id: string; restaurant: string; rating?: number; eta?: number; items: { name: string; quantity: number; unitPrice: number; requiresCustomization: boolean }[];
+  id: string; restaurantId?: string; addressId?: string; restaurant: string; rating?: number; eta?: number; items: { id?: string; name: string; quantity: number; unitPrice: number; requiresCustomization: boolean }[];
   subtotal: number; deliveryFee: number; total: number; savings: number; coupon?: string; estimate: boolean; overBudget: boolean;
 }
 export interface TurnResult { state: ChatState; text: string; cards: FoodCard[]; suggestions: string[]; remember: Partial<Profile> }
@@ -108,11 +108,12 @@ export class ChatAgent {
         const discount = bestCouponForSubtotal(combo.subtotal + restaurant.deliveryFee, restaurant.pricingIsEstimate ? [] : restaurant.coupons?.length ? restaurant.coupons : coupons);
         const grouped = new Map<string, FoodCard["items"][number]>();
         for (const item of combo.items) {
-          const existing = grouped.get(item.name);
+          const itemKey = item.id ?? item.name;
+          const existing = grouped.get(itemKey);
           if (existing) existing.quantity++;
-          else grouped.set(item.name, { name: item.name, quantity: 1, unitPrice: item.price, requiresCustomization: Boolean(item.requiresCustomization) });
+          else grouped.set(itemKey, { id: item.id, name: item.name, quantity: 1, unitPrice: item.price, requiresCustomization: Boolean(item.requiresCustomization) });
         }
-        const card: FoodCard = { id: randomUUID(), restaurant: restaurant.name, rating: restaurant.rating || undefined, eta: restaurant.deliveryTime || undefined,
+        const card: FoodCard = { id: randomUUID(), restaurantId: restaurant.id, addressId: addressId ?? (this.client.isMockMode() ? "mock-home" : undefined), restaurant: restaurant.name, rating: restaurant.rating || undefined, eta: restaurant.deliveryTime || undefined,
           items: [...grouped.values()], subtotal: combo.subtotal, deliveryFee: restaurant.deliveryFee, total: discount.finalPrice,
           savings: discount.savings, coupon: discount.coupon?.couponCode, estimate: Boolean(restaurant.pricingIsEstimate), overBudget: discount.finalPrice > state.budget };
         // Balance affordability and rating; faster delivery is an explicit refinement.

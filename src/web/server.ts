@@ -7,7 +7,10 @@ import { AgentOrchestrator } from "../agent/orchestrator";
 import { SwiggyMcpClient, SwiggyAuthError, SwiggyRateLimitError } from "../mcp/client";
 import { AddressMcpService } from "../mcp/address";
 import * as store from "../chat/store";
-import { ChatAgent } from "../chat/agent";
+import { ChatAgent, FoodCard } from "../chat/agent";
+import { ReviewService, ReviewError, selectionSchema } from "../checkout/service";
+import { loadReview, publicReview } from "../checkout/store";
+const reviewLocks = new Set<string>();
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -40,6 +43,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 function sendError(res: express.Response, error: unknown): void {
+  if (error instanceof ReviewError) { res.status(error.status).json({error:error.message,code:error.code,detail:error.detail});return; }
   if (error instanceof SwiggyRateLimitError) {
     res.setHeader("Retry-After", Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000)));
     res.status(429).json({ error: error.message, retryAt: error.retryAt }); return;
@@ -133,7 +137,49 @@ app.post("/api/recommend", async (req,res) => {
     res.json(await new AgentOrchestrator(context(res).client,true).handleRequest({ message: query, addressId, preferences }));
   } catch(e) { sendError(res,e); }
 });
-// Checkout is intentionally unavailable until cart review and verified totals are implemented.
+// Reviews reference server-owned recommendation cards; browser prices/IDs are never trusted.
+app.post("/api/reviews", async (req,res) => {
+  const {owner,client}=context(res);
+  try {
+    const {chatId,cardId}=z.object({chatId:z.string().uuid(),cardId:z.string().uuid()}).parse(req.body);
+    const chat=store.getChat(owner,chatId);
+    const card=chat?.messages.filter(m=>m.role==="assistant").flatMap(m=>m.cards ?? []).find(c=>(c as FoodCard).id===cardId) as FoodCard|undefined;
+    if (!chat || !card) {res.status(404).json({error:"Recommendation not found in your chat."});return;}
+    if (reviewLocks.has(owner)) throw new ReviewError("Another cart review is in progress. Please wait.");
+    reviewLocks.add(owner);
+    try {
+      const p=store.profile(owner);const addressId=p.addressId ?? (client.isMockMode() ? "mock-home" : undefined);
+      if (!addressId) throw new ReviewError("Choose a delivery address before reviewing this meal.",400);
+      res.status(201).json(publicReview(await new ReviewService(client).create(owner,card,addressId,p.addressLabel,chat.state.budget)));
+    } finally {reviewLocks.delete(owner);}
+  } catch(e) {sendError(res,e);}
+});
+app.get("/api/reviews/:id", (req,res) => {
+  try {
+    const {owner,client}=context(res);const draft=loadReview(owner,req.params.id);
+    if (!draft) {res.status(404).json({error:"Review not found or expired. Open a new review from your card."});return;}
+    new ReviewService(client).assertAccount(draft,store.profile(owner).addressId);
+    res.json(publicReview(draft));
+  } catch(e) {sendError(res,e);}
+});
+app.post("/api/reviews/:id/:action", async (req,res) => {
+  const {owner,client}=context(res);
+  if (!["cart","refresh","coupon"].includes(req.params.action)) {res.status(404).json({error:"Unknown review action."});return;}
+  if (reviewLocks.has(owner)) {res.status(409).json({error:"Another cart update is in progress. Please wait."});return;}
+  reviewLocks.add(owner);
+  try {
+    const draft=loadReview(owner,req.params.id);
+    if (!draft) {res.status(404).json({error:"Review not found or expired. Open a new review from your card."});return;}
+    const service=new ReviewService(client);service.assertAccount(draft,store.profile(owner).addressId);
+    if (req.params.action==="cart") res.json(publicReview(await service.update(draft,selectionSchema.parse(req.body))));
+    else if (req.params.action==="refresh") res.json(publicReview(await service.refresh(draft)));
+    else {
+      const {couponCode,version,requestId}=z.object({couponCode:z.string().min(1).max(100),version:z.number().int().nonnegative(),requestId:z.string().uuid()}).parse(req.body);
+      res.json(publicReview(await service.applyCoupon(draft,couponCode,version,requestId)));
+    }
+  } catch(e) {sendError(res,e);} finally {reviewLocks.delete(owner);}
+});
+// Order placement remains unavailable until explicit final confirmation is implemented.
 app.post("/api/order", (_req,res) => res.status(409).json({ error: "Checkout is coming in the next phase. No order has been placed." }));
 app.get("/health", (_req,res) => res.json({ ok: true }));
 const server = app.listen(port,"127.0.0.1",() => console.log(`Swiggy AI web UI running on http://localhost:${port}`));

@@ -908,3 +908,40 @@ select {
     transition:none!important;
   }
 }
+
+.order-review {
+  max-width: 680px;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.order-review .eyebrow { margin-bottom: 10px; }
+.review-item { border: 1px solid var(--line); border-radius: 12px; padding: 17px; margin: 14px 0; }
+.review-item-heading { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; }
+.review-item h3 { font-size: 16px; margin: 0; }
+.review-item-heading > span { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.review-quantity { display: flex; justify-content: space-between; align-items: center; }
+.review-quantity label { display: flex; gap: 12px; align-items: center; margin: 14px 0 0; }
+.review-quantity input { width: 75px; }
+.review-addon-group { border: 1px solid var(--line); border-radius: 8px; margin: 15px 0 0; padding: 12px; }
+.review-addon-group legend { font-size: 14px; padding: 0 6px; }
+.order-review .checkbox-row { display: flex; align-items: flex-start; gap: 9px; font-weight: 400; line-height: 1.6; margin: 8px 0; }
+.order-review .checkbox-row input { width: 17px; height: 17px; margin: 3px 0 0; flex-shrink: 0; accent-color: var(--orange); }
+.reuse-confirmation { background: var(--soft); border-radius: 7px; padding: 10px; }
+.review-warning { color: #9e4718 !important; background: #fff3e8; border-radius: 7px; padding: 10px; }
+#review-bill { margin: 20px 0; }
+#review-bill h3, #review-coupons h3 { font-size: 17px; }
+.bill-row { display: flex; justify-content: space-between; gap: 20px; font-size: 14px; padding: 9px 0; color: #666; }
+.bill-total { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 14px; font-size: 19px; color: var(--ink); }
+.review-status { min-height: 24px; }
+.review-coupon { border: 1px dashed #b9d7be; border-radius: 9px; padding: 13px; margin: 10px 0; font-size: 14px; }
+.review-coupon p { margin: 7px 0; }
+.review-coupon button { color: #28744c; padding: 5px 0; }
+.review-buttons { display: flex; align-items: center; gap: 10px; }
+.review-buttons .primary { margin: 0; flex: 1; }
+.review-buttons .subtle { flex: 0 0 auto; }
+.checkout-disabled { width: 100%; background: #f4f4f4; color: #888; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-top: 12px; }
+@media (max-width: 600px) {
+  .order-review { padding: 21px; }
+  .review-item-heading { flex-direction: column; gap: 7px; }
+  .review-buttons { flex-direction: column; align-items: stretch; }
+}
