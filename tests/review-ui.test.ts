@@ -61,4 +61,17 @@ test("review UI opens without writing, confirms replacement, and displays a serv
   const text=(e:Element):string=>[e.textContent,...e.children.map(text)].join(" ");
   assert.match(text(element("review-bill")),/Demo bill/);assert.match(text(element("review-bill")),/255/);
   assert.equal(calls.some(c=>c.includes('/api/order')),false);
+  vm.runInContext(`reviewModel.cart.items=[{id:'pizza',name:'Pizza',quantity:1}];reviewModel.couponState='loaded';reviewModel.coupons=[];renderCoupons()`,context);
+  assert.match(text(element("review-coupons")),/Coupons & offers/);
+  assert.match(text(element("review-coupons")),/no coupons/);
+  assert.match(text(element("review-coupons")),/Check coupons/);
+  vm.runInContext(`reviewModel.couponState='failed';reviewModel.couponError='Temporarily unavailable';renderCoupons()`,context);
+  assert.match(text(element("review-coupons")),/Retry loading coupons/);
+  assert.match(text(element("review-coupons")),/Temporarily unavailable/);
+  vm.runInContext(`reviewModel.couponState='loaded';reviewModel.coupons=[{code:'SAVE',title:'Offer',description:'Terms',eligible:true}];reviewModel.status='draft';renderCoupons()`,context);
+  const buttons=(e:Element):Element[]=>[...(e.tag==='button' ? [e] : []),...e.children.flatMap(buttons)];
+  assert.equal(buttons(element("review-coupons")).find(b=>b.textContent==='Apply coupon')!.disabled,true);
+  vm.runInContext(`reviewModel.status='verified';renderCoupons()`,context);
+  assert.equal(buttons(element("review-coupons")).find(b=>b.textContent==='Apply coupon')!.disabled,false);
+
 });

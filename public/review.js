@@ -136,9 +136,24 @@ function renderBill() {
 }
 function renderCoupons(){
   const target=$('review-coupons');target.replaceChildren();
-  if(!reviewModel?.coupons?.length) return;
-  target.append(node('h3','','Available offers'));
-  for(const coupon of reviewModel.coupons){
+  if(!reviewModel) return;
+  target.append(node('h3','','Coupons & offers'));
+  if(!reviewModel.cart?.items?.length){
+    target.append(node('p','settings-note','Update the cart and verify the bill to check available coupons.'));
+    return;
+  }
+  const coupons=reviewModel.coupons || [];
+  const state=reviewModel.couponState || (coupons.length ? 'loaded' : 'not_loaded');
+  if(state==='failed') target.append(node('p','review-warning',`Offers could not be loaded. ${reviewModel.couponError || 'Please retry.'}`));
+  else if(state==='loaded' && !coupons.length) target.append(node('p','settings-note','Swiggy returned no coupons for this cart at the moment.'));
+  else if(state==='not_loaded') target.append(node('p','settings-note','Coupons have not been checked for this cart yet.'));
+  if(reviewDirty) target.append(node('p','settings-note','Save your item changes to refresh coupon eligibility.'));
+  else if(reviewModel.status!=='verified') target.append(node('p','review-warning','Verify the delivery address, items and bill before applying a coupon.'));
+  const retry=node('button','subtle',state==='failed' ? 'Retry loading coupons' : 'Check coupons');
+  retry.disabled=reviewBusy || reviewDirty || reviewModel.status==='uncertain';
+  retry.addEventListener('click',()=>void runReviewAction('refresh'));
+  target.append(retry);
+  for(const coupon of coupons){
     const section=node('section','review-coupon');section.append(node('strong','',`${coupon.code} · ${coupon.title}`),node('p','settings-note',coupon.description));
     if(coupon.reason) section.append(node('p','settings-note',coupon.reason));
     const button=node('button','subtle',reviewModel.cart?.pricing?.coupon===coupon.code ? 'Applied' : 'Apply coupon');
