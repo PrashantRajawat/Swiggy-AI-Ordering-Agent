@@ -18,9 +18,10 @@ test("cart review, customization and reconciliation",async t=>{
   const {loadReview,publicReview}=await import("../src/checkout/store");
   const {db}=await import("../src/memory/sqlite");
   class Client extends SwiggyMcpClient {
-    calls:string[]=[];payloads:Array<{name:string;input:Record<string,unknown>}>=[];detailsOverride?:unknown;nextCartRead?:unknown;failAfterWrite=false;
+    calls:string[]=[];payloads:Array<{name:string;input:Record<string,unknown>}>=[];detailsOverride?:unknown;nextCartRead?:unknown;failAfterWrite=false;failCoupons=false;
     override async invokeTool<T>(name:string,input:Record<string,unknown>,mock:()=>T|Promise<T>):Promise<T>{
       this.calls.push(name);this.payloads.push({name,input:structuredClone(input)});
+      if(name==="fetch_food_coupons" && this.failCoupons) throw new Error("Coupon service temporarily unavailable");
       if(name==="get_food_cart" && this.nextCartRead!==undefined){const raw=this.nextCartRead;this.nextCartRead=undefined;return raw as T;}
       const value=await super.invokeTool(name,input,name==="search_menu" && this.detailsOverride ? (()=>this.detailsOverride as T) : mock);
       if(this.failAfterWrite && name==="update_food_cart"){this.failAfterWrite=false;throw new Error("Connection interrupted after cart write");}
@@ -124,6 +125,28 @@ test("cart review, customization and reconciliation",async t=>{
       assert.equal(draft.cart!.pricing!.discount,50);assert.equal(draft.cart!.pricing!.coupon,"DEMO50");assert.equal(draft.cart!.pricing!.total,total-50);
       const raw={addressId:"home",data:{restaurant:{id:"r"},items:[],pricing:{item_total:200,delivery_charge:20,taxes_and_charges:10,to_pay:230},offers:{coupon_applied:"SUGGESTED",coupon_discount:0}}};
       assert.equal(normalizeCart(raw).pricing!.coupon,undefined);
+    });
+    await t.test("coupon failures preserve verified pricing and can be retried",async()=>{
+      const client=createClient(),service=new ReviewService(client);let draft=await service.create("owner",card(),"mock-home");
+      client.failCoupons=true;draft=await service.update(draft,update(draft));
+      assert.equal(draft.status,"verified");assert.ok(draft.cart!.pricing);assert.equal(draft.couponState,"failed");
+      assert.match(draft.couponError!,/temporarily unavailable/);
+      client.failCoupons=false;draft=await service.refresh(draft);
+      assert.equal(draft.couponState,"loaded");assert.ok(draft.coupons.length);assert.equal(draft.couponError,undefined);
+    });
+    await t.test("address mismatches show returned-cart coupons but block applying them",async()=>{
+      const client=createClient(),service=new ReviewService(client);let draft=await service.create("owner",card(),"mock-home");
+      draft=await service.update(draft,update(draft));
+      const item=draft.items[0];
+      client.nextCartRead={addressId:"another-address",data:{restaurant:{id:draft.restaurantId},items:[{
+        menu_item_id:item.id,name:item.name,quantity:item.quantity,variants:Object.entries(item.selectedVariants).map(([group_id,variation_id])=>({group_id,variation_id})),
+      }],pricing:{item_total:249,delivery_charge:25,taxes_and_charges:20,to_pay:294}}};
+      draft=await service.refresh(draft);
+      assert.equal(draft.status,"draft");assert.match(draft.warning!,/different delivery address/);
+      assert.equal(draft.couponState,"loaded");assert.ok(draft.coupons.length);
+      assert.equal(client.payloads.filter(p=>p.name==="fetch_food_coupons").at(-1)!.input.addressId,"another-address");
+      await assert.rejects(service.applyCoupon(draft,"DEMO50",draft.version,randomUUID()),/verify this cart/);
+      assert.equal(client.calls.includes("apply_food_coupon"),false);
     });
     await t.test("changed addresses, credentials and stale revisions invalidate reviews",async()=>{
       const client=createClient(),service=new ReviewService(client);const draft=await service.create("owner",card(),"mock-home");
