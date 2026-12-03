@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { SwiggyMcpClient } from "../src/mcp/client";
+import { decodeToolResult } from "../src/mcp/client";
 import { mockMenu } from "../src/mcp/menu";
 import type { FoodCard } from "../src/chat/agent";
 import type { ReviewDraft } from "../src/checkout/types";
@@ -17,9 +18,11 @@ test("cart review, customization and reconciliation",async t=>{
   const {loadReview,publicReview}=await import("../src/checkout/store");
   const {db}=await import("../src/memory/sqlite");
   class Client extends SwiggyMcpClient {
-    calls:string[]=[];payloads:Array<{name:string;input:Record<string,unknown>}>=[];detailsOverride?:unknown;failAfterWrite=false;
+    calls:string[]=[];payloads:Array<{name:string;input:Record<string,unknown>}>=[];detailsOverride?:unknown;nextCartRead?:unknown;failAfterWrite=false;
     override async invokeTool<T>(name:string,input:Record<string,unknown>,mock:()=>T|Promise<T>):Promise<T>{
-      this.calls.push(name);this.payloads.push({name,input:structuredClone(input)});const value=await super.invokeTool(name,input,name==="search_menu" && this.detailsOverride ? (()=>this.detailsOverride as T) : mock);
+      this.calls.push(name);this.payloads.push({name,input:structuredClone(input)});
+      if(name==="get_food_cart" && this.nextCartRead!==undefined){const raw=this.nextCartRead;this.nextCartRead=undefined;return raw as T;}
+      const value=await super.invokeTool(name,input,name==="search_menu" && this.detailsOverride ? (()=>this.detailsOverride as T) : mock);
       if(this.failAfterWrite && name==="update_food_cart"){this.failAfterWrite=false;throw new Error("Connection interrupted after cart write");}
       return value;
     }
@@ -127,6 +130,35 @@ test("cart review, customization and reconciliation",async t=>{
       assert.throws(()=>service.assertAccount(draft,"another-address"),/address changed/);
       await assert.rejects(service.update(draft,{...update(draft),version:99}),/another tab/);
       await client.setAccessToken("different-account");assert.throws(()=>service.assertAccount(draft),/connection changed/);
+    });
+    await t.test("explicit null-data empty-cart envelopes unblock preflight without fabricating a bill",async()=>{
+      const raw=decodeToolResult({structuredContent:{data:{statusCode:0,successful:true,data:null},addressId:"mock-home"}});
+      const cart=normalizeCart(raw);
+      assert.deepEqual(cart.items,[]);assert.equal(cart.pricing,undefined);assert.equal(cart.addressId,"mock-home");
+      assert.deepEqual(normalizeCart({data:{item_count:0,items:null},addressId:"mock-home"}).items,[]);
+      const client=createClient(),service=new ReviewService(client);const draft=await service.create("owner",card(),"mock-home");
+      client.nextCartRead=raw;
+      const result=await service.update(draft,update(draft));
+      assert.equal(result.status,"verified");
+      assert.equal(client.calls.filter(n=>n==="update_food_cart").length,1);
+      assert.equal(client.calls.includes("flush_food_cart"),false);
+    });
+    await t.test("optional null cart fields and numeric-string quantities are normalized",()=>{
+      const result=normalizeCart({addressId:"home",data:{restaurant:{id:"r"},items:[{menu_item_id:"i",name:"Meal",quantity:"2",total:null,variants:null,addons:null,valid_addons:null}]}});
+      assert.equal(result.items[0].quantity,2);assert.deepEqual(result.items[0].validAddons,[]);
+      assert.equal(result.items[0].total,undefined);assert.equal(result.pricing,undefined);
+    });
+    await t.test("unknown, failed and contradictory cart responses block writes with safe field paths",async()=>{
+      for(const raw of [{successful:true,statusCode:0}, {data:{statusCode:1,successful:false,data:null}}, {data:{item_count:1,items:[]}}, {data:{statusCode:0,successful:true,data:null,items:[{}]}}, {items:null}]) assert.throws(()=>normalizeCart(raw));
+      assert.throws(()=>normalizeCart({items:[{menu_item_id:"private-id",name:"Private meal",quantity:1,valid_addons:{secret:"do-not-print"}}]}),error=>{
+        assert.match((error as Error).message,/cart.items.0.valid_addons.*expected array, received object/);
+        assert.doesNotMatch((error as Error).message,/private-id|Private meal|do-not-print/);return true;
+      });
+      assert.throws(()=>normalizeCart({items:[],pricing:{item_total:200}}),/cart.pricing.delivery_charge/);
+      const client=createClient(),service=new ReviewService(client);const draft=await service.create("owner",card(),"mock-home");
+      client.nextCartRead={addressId:"private-address",data:{unknown:true}};
+      await assert.rejects(service.update(draft,update(draft)),/cart.items.*expected array, received undefined/);
+      assert.equal(client.calls.includes("update_food_cart"),false);assert.equal(client.calls.includes("flush_food_cart"),false);
     });
     await t.test("missing cart fields never become an empty cart or a fabricated bill",()=>{
       assert.throws(()=>normalizeCart({message:"unexpected"}));

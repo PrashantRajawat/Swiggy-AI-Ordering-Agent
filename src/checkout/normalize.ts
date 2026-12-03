@@ -6,22 +6,33 @@ import { CartView, ChoiceGroup, CheckoutCoupon, ReviewItem } from "./types";
 const record = z.record(z.unknown());
 const identifier = z.union([z.string().min(1), z.number()]).transform(String);
 const amount = z.union([z.number(), z.string().regex(/^\d+(\.\d+)?$/).transform(Number)]).pipe(z.number().finite().nonnegative());
-const optionalAmount = amount.optional();
+const optionalAmount = amount.nullish().transform(value => value ?? undefined);
 const choiceSchema = z.object({ id: identifier, name: z.string(), price: optionalAmount,
   inStock: z.union([z.number(),z.boolean()]).optional(), dependsOn: z.object({ groupId: identifier, variationId: identifier }).optional() });
 const groupSchema = z.object({ groupId: identifier, name: z.string(), variations: z.array(choiceSchema) });
 const legacySchema = choiceSchema.extend({ groupId: identifier });
+function field<T extends z.ZodTypeAny>(schema: T, value: unknown, path: Array<string|number>): z.infer<T> {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  throw new z.ZodError(parsed.error.issues.map(issue => ({...issue,path:[...path,...issue.path]})));
+}
+function checkEnvelope(value: Record<string,unknown>): void {
+  const status = value.statusCode;
+  if (value.success === false || value.successful === false || value.isError === true || value.error != null || typeof status === "number" && ![0,200,201].includes(status)) {
+    throw new Error("Swiggy did not accept the cart request. Refresh the cart before trying again.");
+  }
+  if (value.modifier_issue) throw new Error("Swiggy could not apply these item customizations. Refresh the cart and review the choices.");
+}
 export function unwrap(raw: unknown): Record<string, unknown> {
   let value = record.parse(raw);
-  for (let i=0;i<4 && value.data && typeof value.data === "object" && !Array.isArray(value.data);i++) value = record.parse(value.data);
+  for (let i=0;i<=4;i++) {
+    checkEnvelope(value);
+    if (i === 4 || !value.data || typeof value.data !== "object" || Array.isArray(value.data)) return value;
+    value = record.parse(value.data);
+  }
   return value;
 }
-export function checkMutation(raw: unknown): void {
-  const value = record.parse(raw);
-  const status = value.statusCode;
-  if (typeof status === "number" && ![0,200,201].includes(status)) throw new Error("Swiggy did not accept the cart change. Refresh the cart before trying again.");
-  if (value.success === false || value.modifier_issue || unwrap(raw).modifier_issue) throw new Error("Swiggy could not apply these item customizations. Refresh the cart and review the choices.");
-}
+export function checkMutation(raw: unknown): void { unwrap(raw); }
 function parseDetails(raw: unknown, item: { id: string; name: string; quantity: number; unitPrice: number }, restaurantId: string): ReviewItem {
   const data = unwrap(raw);
   const entries = z.array(record).parse(data.items);
@@ -46,13 +57,15 @@ function parseDetails(raw: unknown, item: { id: string; name: string; quantity: 
   // Add-ons are offered only from get_food_cart.valid_addons after variants are applied.
   return result;
 }
-export function normalizeAddonGroups(raw: unknown): ChoiceGroup[] {
-  if (raw === undefined) return [];
-  const groups = z.array(record).parse(raw);
-  return groups.map(g => {
-    const id = identifier.parse(g.group_id ?? g.groupId);
-    const choices = z.array(record).parse(g.choices ?? g.addons ?? []).map(c => ({
-      id: identifier.parse(c.id ?? c.choice_id), name: z.string().parse(c.name), price: optionalAmount.parse(c.price),
+export function normalizeAddonGroups(raw: unknown, path: Array<string|number> = []): ChoiceGroup[] {
+  if (raw == null) return [];
+  const groups = field(z.array(record),raw,path);
+  return groups.map((g,index) => {
+    const id = field(identifier,g.group_id ?? g.groupId,[...path,index,"group_id"]);
+    const choices = field(z.array(record),g.choices ?? g.addons ?? [],[...path,index,"choices"]).map((c,choiceIndex) => ({
+      id: field(identifier,c.id ?? c.choice_id,[...path,index,"choices",choiceIndex,"id"]),
+      name: field(z.string(),c.name,[...path,index,"choices",choiceIndex,"name"]),
+      price: field(optionalAmount,c.price,[...path,index,"choices",choiceIndex,"price"]),
     }));
     const min = g.minAddons === undefined ? 0 : z.number().int().nonnegative().parse(g.minAddons);
     const max = typeof g.maxAddons === "number" && g.maxAddons > 0 ? g.maxAddons : undefined;
@@ -60,34 +73,47 @@ export function normalizeAddonGroups(raw: unknown): ChoiceGroup[] {
   });
 }
 function parseCart(raw: unknown, demo = false): CartView {
-  checkMutation(raw);
-  const root = record.parse(raw);
-  const data = unwrap(raw);
-  // Missing data is never treated as an empty cart: replacement decisions depend on this.
-  const entries = z.array(record).parse(data.items ?? (data.item_count === 0 ? [] : undefined));
-  const restaurant = data.restaurant ? record.parse(data.restaurant) : {};
-  const items = entries.map(i => {
+  const root = field(record,raw,["cart"]);
+  const data = unwrap(root);
+  // Only explicit empty-cart signals permit replacing a missing/null item list.
+  // A successful status alone, a missing payload, or an unknown object is not enough.
+  const emptyEnvelope = data.statusCode === 0 && data.successful === true && Object.hasOwn(data,"data") && data.data === null;
+  const empty = data.item_count === 0 || emptyEnvelope;
+  const entries = field(z.array(record),data.items ?? (empty ? [] : undefined),["cart","items"]);
+  if (typeof data.item_count === "number" && data.item_count > 0 && !entries.length) throw new SwiggyResponseError("get_food_cart",["cart.items is empty but cart.item_count is positive"]);
+  if (empty && entries.length) throw new SwiggyResponseError("get_food_cart",["cart.items conflicts with the empty-cart indicator"]);
+  const restaurant = data.restaurant == null ? {} : field(record,data.restaurant,["cart","restaurant"]);
+  const quantity = z.union([z.number(),z.string().regex(/^[1-9]\d*$/).transform(Number)]).pipe(z.number().int().positive());
+  const items = entries.map((i,index) => {
+    const path: Array<string|number> = ["cart","items",index];
     const variants: Record<string,string> = {};
-    for (const s of z.array(record).parse(i.variants ?? i.variantsV2 ?? [])) variants[identifier.parse(s.group_id ?? s.groupId)] = identifier.parse(s.variation_id ?? s.variationId ?? s.id);
-    const addons: Record<string,string[]> = {};
-    for (const s of z.array(record).parse(i.addons ?? [])) {
-      const group = identifier.parse(s.group_id ?? s.groupId);
-      (addons[group] ??= []).push(identifier.parse(s.choice_id ?? s.id));
+    for (const [selectionIndex,s] of field(z.array(record),i.variants ?? i.variantsV2 ?? [],[...path,"variants"]).entries()) {
+      variants[field(identifier,s.group_id ?? s.groupId,[...path,"variants",selectionIndex,"group_id"])] = field(identifier,s.variation_id ?? s.variationId ?? s.id,[...path,"variants",selectionIndex,"variation_id"]);
     }
-    return { id: identifier.parse(i.menu_item_id ?? i.id), name: z.string().parse(i.name), quantity: z.number().int().positive().parse(i.quantity),
-      total: optionalAmount.parse(i.total ?? i.final_price), variants, addons, validAddons: normalizeAddonGroups(i.valid_addons) };
+    const addons: Record<string,string[]> = {};
+    for (const [selectionIndex,s] of field(z.array(record),i.addons ?? [],[...path,"addons"]).entries()) {
+      const group = field(identifier,s.group_id ?? s.groupId,[...path,"addons",selectionIndex,"group_id"]);
+      (addons[group] ??= []).push(field(identifier,s.choice_id ?? s.id,[...path,"addons",selectionIndex,"choice_id"]));
+    }
+    return { id: field(identifier,i.menu_item_id ?? i.id,[...path,"menu_item_id"]), name: field(z.string(),i.name,[...path,"name"]),
+      quantity: field(quantity,i.quantity,[...path,"quantity"]),total:field(optionalAmount,i.total ?? i.final_price,[...path,"total"]),
+      variants,addons,validAddons:normalizeAddonGroups(i.valid_addons,[...path,"valid_addons"]) };
   });
-  const cart: CartView = { id: data.cart_id ? identifier.parse(data.cart_id) : undefined,
-    restaurantId: restaurant.id ? identifier.parse(restaurant.id) : undefined,
+  const cart: CartView = { id: data.cart_id ? field(identifier,data.cart_id,["cart","cart_id"]) : undefined,
+    restaurantId: restaurant.id ? field(identifier,restaurant.id,["cart","restaurant","id"]) : undefined,
     restaurant: typeof restaurant.name === "string" ? restaurant.name : undefined,
-    addressId: typeof root.addressId === "string" ? root.addressId : typeof data.addressId === "string" ? data.addressId : undefined, items, demo, checkedAt: Date.now() };
-  if (data.pricing) {
-    const p = record.parse(data.pricing); const offers = data.offers ? record.parse(data.offers) : {};
+    addressId: typeof root.addressId === "string" ? root.addressId : typeof data.addressId === "string" ? data.addressId : undefined,
+    items,demo,checkedAt:Date.now() };
+  if (data.pricing != null) {
+    const p = field(record,data.pricing,["cart","pricing"]);
+    const offers = data.offers == null ? {} : field(record,data.offers,["cart","offers"]);
     const combined = p.taxes_and_charges !== undefined;
-    const discount = amount.parse(offers.coupon_discount ?? p.coupon_discount ?? 0);
-    cart.pricing = { subtotal:amount.parse(p.item_total), delivery:amount.parse(p.delivery_charge ?? p.delivery_fee),
-      taxesAndCharges:amount.parse(combined ? p.taxes_and_charges : p.taxes), packaging:combined ? undefined : optionalAmount.parse(p.packaging_fee),
-      total:amount.parse(p.to_pay), discount, coupon:discount > 0 && typeof offers.coupon_applied === "string" ? offers.coupon_applied : undefined };
+    const price = (value: unknown,name: string) => field(amount,value,["cart","pricing",name]);
+    const discount = price(offers.coupon_discount ?? p.coupon_discount ?? 0,"coupon_discount");
+    cart.pricing = {subtotal:price(p.item_total,"item_total"),delivery:price(p.delivery_charge ?? p.delivery_fee,"delivery_charge"),
+      taxesAndCharges:price(combined ? p.taxes_and_charges : p.taxes,combined ? "taxes_and_charges" : "taxes"),
+      packaging:combined ? undefined : field(optionalAmount,p.packaging_fee,["cart","pricing","packaging_fee"]),
+      total:price(p.to_pay,"to_pay"),discount,coupon:discount>0 && typeof offers.coupon_applied === "string" ? offers.coupon_applied : undefined};
   }
   return cart;
 }
@@ -114,7 +140,7 @@ function parseCheckoutCoupons(raw: unknown): CheckoutCoupon[] {
 function upstream<T>(tool: string, parse: () => T): T {
   try { return parse(); }
   catch (error) {
-    if (error instanceof z.ZodError) throw new SwiggyResponseError(tool,error.issues.slice(0,8).map(issue => `${issue.path.join(".") || "response"} (${issue.code})`));
+    if (error instanceof z.ZodError) throw new SwiggyResponseError(tool,error.issues.slice(0,8).map(issue => issue.code === "invalid_type" ? `${issue.path.join(".") || "response"} (expected ${issue.expected}, received ${issue.received})` : `${issue.path.join(".") || "response"} (${issue.code})`));
     throw error;
   }
 }
