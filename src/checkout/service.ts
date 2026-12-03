@@ -29,7 +29,7 @@ export class ReviewService {
     if (!card.restaurantId || card.items.some(i => !i.id)) throw new ReviewError("This older recommendation has no cart item IDs. Search again for a fresh card.");
     if (card.addressId && card.addressId !== addressId) throw new ReviewError("This card was recommended for a different address. Search again at your selected address.");
     const draft: ReviewDraft = { id:randomUUID(),version:0,expiresAt:Date.now()+30*60000,owner,account:this.client.getAccountKey(),
-      addressId,addressLabel,restaurantId:card.restaurantId,restaurant:card.restaurant,budget,items:[],status:"draft",coupons:[] };
+      addressId,addressLabel,restaurantId:card.restaurantId,restaurant:card.restaurant,budget,items:[],status:"draft",coupons:[],couponState:"not_loaded" };
     this.assertAccount(draft,addressId);
     for (const item of card.items) {
       const raw = await this.cart.details(card.restaurantId,addressId,item.id!,item.name);
@@ -80,7 +80,9 @@ export class ReviewService {
     draft.cart = cart;
     if (cart.restaurantId===draft.restaurantId) draft.items=draft.items.map(i=>({...i,addons:cart.items.find(c=>c.id===i.id && requestHash(Object.entries(c.variants).sort())===requestHash(Object.entries(i.selectedVariants).sort()))?.validAddons ?? []}));
     if (!this.matches(draft,cart)) {
-      draft.status="draft"; draft.ownedCartHash=undefined; draft.warning="The live cart differs from your selection. Review it before updating again.";
+      draft.status="draft"; draft.ownedCartHash=undefined; draft.warning=cart.addressId && cart.addressId!==draft.addressId
+        ? "Swiggy returned a cart for a different delivery address. Check your delivery address and refresh the cart before applying coupons."
+        : "The live cart differs from your selection. Review it before updating again.";
     } else {
       draft.ownedCartHash=cartHash(cart);
       draft.items = draft.items.map(i=>({...i,addons:cart.items.find(c=>c.id===i.id)?.validAddons ?? []}));
@@ -88,10 +90,19 @@ export class ReviewService {
       draft.status=cart.pricing && !missingAddons ? "verified" : "draft";
       draft.warning=missingAddons ? "Choose the required add-ons and update the cart again." : !cart.pricing ? "Swiggy has not returned a complete bill. Refresh the cart before proceeding." : undefined;
       if (cart.pricing && draft.budget && cart.pricing.total>draft.budget) draft.warning=`The cart total exceeds your ₹${draft.budget} budget. Change the items or review the higher total.`;
-      if (fetchCoupons) {
-        try { draft.coupons=normalizeCheckoutCoupons(await this.cart.coupons(draft.restaurantId,draft.addressId)); }
-        catch { draft.coupons=[]; draft.warning=[draft.warning,"Cart refreshed, but coupons could not be loaded. You can refresh later."].filter(Boolean).join(" "); }
+    }
+    // Offers belong to the returned cart. A mismatch blocks application, not
+    // visibility: do not hide available offers just because verification failed.
+    if (fetchCoupons && cart.items.length && cart.restaurantId===draft.restaurantId) {
+      try {
+        draft.coupons=normalizeCheckoutCoupons(await this.cart.coupons(cart.restaurantId,cart.addressId ?? draft.addressId));
+        draft.couponState="loaded";draft.couponError=undefined;
+      } catch (error) {
+        draft.coupons=[];draft.couponState="failed";
+        draft.couponError=error instanceof Error ? error.message : "Coupons could not be loaded. Please retry.";
       }
+    } else {
+      draft.coupons=[];draft.couponState="not_loaded";draft.couponError=undefined;
     }
     draft.pendingReplacement=undefined; draft.version++; saveReview(draft); return draft;
   }
@@ -115,7 +126,7 @@ export class ReviewService {
       }
     }
     // Persist before the first write. A disconnect must not cause an automatic replay.
-    draft.status="uncertain";draft.lastRequestId=body.requestId;draft.lastRequestHash=requestHash(body.items);draft.items=selected;draft.cart=undefined;draft.coupons=[];saveReview(draft);
+    draft.status="uncertain";draft.lastRequestId=body.requestId;draft.lastRequestHash=requestHash(body.items);draft.items=selected;draft.cart=undefined;draft.coupons=[];draft.couponState="not_loaded";draft.couponError=undefined;saveReview(draft);
     try {
       if (current.items.length) await this.cart.flush();
       await this.cart.updateCart({restaurantId:draft.restaurantId,restaurantName:draft.restaurant,addressId:draft.addressId,cartItems:this.payload(selected)});
