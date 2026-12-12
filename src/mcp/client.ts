@@ -40,7 +40,7 @@ const CACHE_TTLS: Record<string, number> = { search_menu: 60000, get_addresses: 
 const READ_ONLY_TOOLS = new Set(["search_menu", "get_addresses", "search_restaurants", "get_restaurant_menu", "get_food_cart", "fetch_food_coupons", "track_food_order"]);
 
 // Swiggy returns its envelope inside MCP structuredContent or JSON text content.
-export function decodeToolResult(raw: unknown): unknown {
+export function decodeToolResult(raw: unknown, options: { tool?: string } = {}): unknown {
   const result = z.object({
     isError: z.boolean().optional(),
     structuredContent: z.record(z.unknown()).optional(),
@@ -54,6 +54,10 @@ export function decodeToolResult(raw: unknown): unknown {
       try { payload = JSON.parse(block.text); break; } catch { /* skip display text */ }
     }
   }
+  // Cart reads need the complete service envelope to distinguish explicit empty
+  // states from failures and preserve the returned address. The cart parser
+  // validates all nested failure flags before allowing any mutation.
+  if (options.tool === "get_food_cart" && payload && typeof payload === "object" && !Array.isArray(payload)) return payload;
   // Some deployments return the tool payload directly rather than the
   // success/data envelope documented by Swiggy. Tool adapters validate it.
   for (let depth = 0; depth < 4; depth += 1) {
@@ -323,7 +327,7 @@ export class SwiggyMcpClient {
         await this.close().catch(() => undefined);
         result = await call();
       }
-      return decodeToolResult(result) as T;
+      return decodeToolResult(result,{tool:name}) as T;
     }, name);
     if (!ttl) return operation;
     this.inFlight.set(key, operation);

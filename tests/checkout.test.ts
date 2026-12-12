@@ -14,7 +14,7 @@ test("cart review, customization and reconciliation",async t=>{
   const directory=mkdtempSync(path.join(tmpdir(),"crave-review-"));
   process.env.SQLITE_DB_PATH=path.join(directory,"review.db");
   const {ReviewService,ReviewError}=await import("../src/checkout/service");
-  const {normalizeCart,normalizeDetails,normalizeCheckoutCoupons}=await import("../src/checkout/normalize");
+  const {normalizeCart,normalizeDetails,normalizeCheckoutCoupons,checkMutation}=await import("../src/checkout/normalize");
   const {loadReview,publicReview}=await import("../src/checkout/store");
   const {db}=await import("../src/memory/sqlite");
   class Client extends SwiggyMcpClient {
@@ -165,6 +165,34 @@ test("cart review, customization and reconciliation",async t=>{
       assert.equal(result.status,"verified");
       assert.equal(client.calls.filter(n=>n==="update_food_cart").length,1);
       assert.equal(client.calls.includes("flush_food_cart"),false);
+    });
+    await t.test("explicit empty service replies are allowed only for reads, not cart writes",async()=>{
+      const empty={success:false,successful:false,statusCode:1,statusMessage:"Cart is empty",data:null};
+      assert.throws(()=>decodeToolResult({structuredContent:empty}),/tool error/);
+      const preserved=decodeToolResult({structuredContent:empty},{tool:"get_food_cart"});
+      assert.deepEqual(normalizeCart(preserved).items,[]);
+      assert.throws(()=>checkMutation(empty,"update_food_cart"),/update_food_cart.*service code 1/);
+      const client=createClient(),service=new ReviewService(client);const draft=await service.create("owner",card(),"mock-home");
+      client.nextCartRead={success:true,data:{addressId:"mock-home",data:empty}};
+      const result=await service.update(draft,update(draft));assert.equal(result.status,"verified");
+      assert.equal(client.calls.includes("flush_food_cart"),false);
+    });
+    await t.test("service rejections identify the operation and code without echoing account data",()=>{
+      assert.throws(()=>normalizeCart({statusCode:7,successful:false,statusMessage:"Address private-address-id is not serviceable"}),error=>{
+        assert.match((error as Error).message,/get_food_cart.*service code 7/);
+        assert.match((error as Error).message,/delivery location/);
+        assert.doesNotMatch((error as Error).message,/private-address-id/);return true;
+      });
+      for(const reply of [
+        {statusCode:401,successful:false,statusMessage:"Cart is empty",data:null},
+        {statusCode:1,successful:false,statusMessage:"Cart is empty",items:[{}]},
+        {statusCode:1,successful:false,statusMessage:"Cart is empty",data:{unknown:"private"}},
+        {statusCode:1,successful:false,statusMessage:"Cart is empty",pricing:{to_pay:100}},
+        {statusCode:1,successful:false,statusMessage:"Cart is empty",error:{message:"Address rejected"}},
+      ])assert.throws(()=>normalizeCart(reply));
+      const nested=normalizeCart({success:true,data:{addressId:"nested-address",data:{items:[]}}});
+      assert.equal(nested.addressId,"nested-address");
+      assert.throws(()=>normalizeCart({addressId:"one",data:{addressId:"two",items:[]}}),/addressId conflicts/);
     });
     await t.test("optional null cart fields and numeric-string quantities are normalized",()=>{
       const result=normalizeCart({addressId:"home",data:{restaurant:{id:"r"},items:[{menu_item_id:"i",name:"Meal",quantity:"2",total:null,variants:null,addons:null,valid_addons:null}]}});
