@@ -16,25 +16,59 @@ function field<T extends z.ZodTypeAny>(schema: T, value: unknown, path: Array<st
   if (parsed.success) return parsed.data;
   throw new z.ZodError(parsed.error.issues.map(issue => ({...issue,path:[...path,...issue.path]})));
 }
-function checkEnvelope(value: Record<string,unknown>): void {
+export class SwiggyCartRequestError extends Error {
+  constructor(readonly tool: string, readonly serviceCode: number | undefined, readonly reason: string) {
+    super(`Swiggy ${tool} rejected the request${serviceCode === undefined ? "" : ` (service code ${serviceCode})`}. ${reason}`);
+    this.name = "SwiggyCartRequestError";
+  }
+}
+function explicitEmptyCart(value: Record<string,unknown>): boolean {
+  if (value.error != null || value.isError === true) return false;
+  const status = value.statusCode;
+  if (status !== undefined && ![0,1,2,200].includes(status as number)) return false;
+  const text = [value.statusMessage,value.message,value.result].filter(v=>typeof v === "string");
+  const emptyMessage = text.some(v=>/^(?:your )?(?:cart is empty|cart is not present|cart does not exist|no cart found|cart not found|no items in (?:your |the )?cart)[.!]?$/i.test((v as string).trim()));
+  if (!emptyMessage) return false;
+  // No contradictory cart, restaurant, bill, count or populated payload may be discarded.
+  for (const node of [value,value.data]) {
+    if (node == null) continue;
+    if (typeof node !== "object" || Array.isArray(node)) return false;
+    const data = node as Record<string,unknown>;
+    if (data.items != null && (!Array.isArray(data.items) || data.items.length)) return false;
+    if (data.item_count != null && data.item_count !== 0) return false;
+    if (data.restaurant != null || data.pricing != null || data.cart_id) return false;
+    if (node === value.data && Object.keys(data).some(k=>!["items","item_count","result","message","statusMessage"].includes(k))) return false;
+  }
+  return true;
+}
+function checkEnvelope(value: Record<string,unknown>, tool: string): void {
   const status = value.statusCode;
   if (value.success === false || value.successful === false || value.isError === true || value.error != null || typeof status === "number" && ![0,200,201].includes(status)) {
-    throw new Error("Swiggy did not accept the cart request. Refresh the cart before trying again.");
+    const error = value.error && typeof value.error === "object" ? value.error as Record<string,unknown> : {};
+    const text = [value.statusMessage,value.message,value.result,error.message].filter(v=>typeof v === "string").join(" ");
+    const reason = /address|location|serviceab|deliver.*area/i.test(text) ? "Swiggy could not use this delivery location. Check your selected address."
+      : /variant|variation|addon|add-on|modifier|customiz/i.test(text) ? "Swiggy rejected an item customization. Review its variants and add-ons."
+      : /auth|token|unauthor|session.*expir/i.test(text) ? "Swiggy reported an authentication problem. Reconnect your account."
+      : /stock|unavailable|closed|not available/i.test(text) ? "An item or restaurant is unavailable. Search again for a fresh recommendation."
+      : "Swiggy did not confirm this operation. No automatic retry was made; refresh the cart before another update.";
+    // Classify the reason; never echo raw response bodies or account identifiers.
+    throw new SwiggyCartRequestError(tool,typeof status === "number" && Number.isFinite(status) ? status : undefined,reason);
   }
-  if (value.modifier_issue) throw new Error("Swiggy could not apply these item customizations. Refresh the cart and review the choices.");
+  if (value.modifier_issue) throw new SwiggyCartRequestError(tool,undefined,"Swiggy could not apply these item customizations. Refresh the cart and review the choices.");
 }
-export function unwrap(raw: unknown): Record<string, unknown> {
+export function unwrap(raw: unknown, tool = "cart", allowEmptyCart = false): Record<string, unknown> {
   let value = record.parse(raw);
   for (let i=0;i<=4;i++) {
-    checkEnvelope(value);
+    if (allowEmptyCart && explicitEmptyCart(value)) return {items:[],item_count:0};
+    checkEnvelope(value,tool);
     if (i === 4 || !value.data || typeof value.data !== "object" || Array.isArray(value.data)) return value;
     value = record.parse(value.data);
   }
   return value;
 }
-export function checkMutation(raw: unknown): void { unwrap(raw); }
+export function checkMutation(raw: unknown, tool = "cart"): void { unwrap(raw,tool); }
 function parseDetails(raw: unknown, item: { id: string; name: string; quantity: number; unitPrice: number }, restaurantId: string): ReviewItem {
-  const data = unwrap(raw);
+  const data = unwrap(raw,"search_menu");
   const entries = z.array(record).parse(data.items);
   const entry = entries.find(i => String(i.menu_item_id ?? i.id) === item.id && (!i.restaurant_id || String(i.restaurant_id) === restaurantId));
   if (!entry) throw new Error(`${item.name} is no longer available. Search again for a fresh recommendation.`);
@@ -74,7 +108,16 @@ export function normalizeAddonGroups(raw: unknown, path: Array<string|number> = 
 }
 function parseCart(raw: unknown, demo = false): CartView {
   const root = field(record,raw,["cart"]);
-  const data = unwrap(root);
+  const addresses = new Set<string>();
+  let envelope: unknown = root;
+  for (let depth=0;depth<=4 && envelope && typeof envelope === "object" && !Array.isArray(envelope);depth++) {
+    const current = envelope as Record<string,unknown>;
+    if (typeof current.addressId === "string" && current.addressId) addresses.add(current.addressId);
+    envelope = current.data;
+  }
+  if (addresses.size>1) throw new SwiggyResponseError("get_food_cart",["cart.addressId conflicts across response envelopes"]);
+  const addressId = [...addresses][0];
+  const data = unwrap(root,"get_food_cart",true);
   // Only explicit empty-cart signals permit replacing a missing/null item list.
   // A successful status alone, a missing payload, or an unknown object is not enough.
   const emptyEnvelope = data.statusCode === 0 && data.successful === true && Object.hasOwn(data,"data") && data.data === null;
@@ -102,7 +145,7 @@ function parseCart(raw: unknown, demo = false): CartView {
   const cart: CartView = { id: data.cart_id ? field(identifier,data.cart_id,["cart","cart_id"]) : undefined,
     restaurantId: restaurant.id ? field(identifier,restaurant.id,["cart","restaurant","id"]) : undefined,
     restaurant: typeof restaurant.name === "string" ? restaurant.name : undefined,
-    addressId: typeof root.addressId === "string" ? root.addressId : typeof data.addressId === "string" ? data.addressId : undefined,
+    addressId,
     items,demo,checkedAt:Date.now() };
   if (data.pricing != null) {
     const p = field(record,data.pricing,["cart","pricing"]);
@@ -124,7 +167,7 @@ export function cartHash(cart: CartView): string {
     items:cart.items.map(i => ({ id:i.id,quantity:i.quantity,variants:i.variants,addons:i.addons })) }))).digest("hex");
 }
 function parseCheckoutCoupons(raw: unknown): CheckoutCoupon[] {
-  const data = unwrap(raw);
+  const data = unwrap(raw,"fetch_food_coupons");
   const sections = z.array(record).parse(data.coupon_sections);
   return sections.flatMap(s => z.array(record).parse(s.coupons ?? []).map(c => {
     const terms = c.terms_and_conditions && typeof c.terms_and_conditions === "object" ? record.parse(c.terms_and_conditions) : {};

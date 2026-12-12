@@ -45,10 +45,10 @@ export class CartMcpService {
       demoCarts.set(this.client,{ restaurantId:input.restaurantId,restaurantName:input.restaurantName,addressId:input.addressId,items:input.cartItems });
       return this.demoView(input.addressId);
     });
-    checkMutation(value); return value;
+    checkMutation(value,"update_food_cart"); return value;
   }
   async flush(): Promise<void> {
-    checkMutation(await this.client.invokeTool("flush_food_cart",{},() => { demoCarts.delete(this.client); return {}; }));
+    checkMutation(await this.client.invokeTool("flush_food_cart",{},() => { demoCarts.delete(this.client); return {}; }),"flush_food_cart");
   }
   async coupons(restaurantId: string, addressId: string): Promise<unknown> {
     return this.client.invokeTool("fetch_food_coupons",{restaurantId,addressId},() => {
@@ -67,6 +67,6 @@ export class CartMcpService {
       cart.coupon = couponCode;
       return this.demoView(addressId);
     });
-    checkMutation(value);
+    checkMutation(value,"apply_food_coupon");
   }
 }
