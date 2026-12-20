@@ -4,3 +4,6 @@ dist/
 playwright/.local-browsers/
 *.log
 swiggy-agent.db
+
+# Local browser session data
+.swiggy-browser-profile/
