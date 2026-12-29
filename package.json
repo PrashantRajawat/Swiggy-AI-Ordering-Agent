@@ -19,7 +19,8 @@
     "test:browser": "npm run build && node scripts/browser-smoke.mjs",
     "test:clean": "node scripts/clean-install.mjs",
     "privacy:check": "node scripts/privacy-check.mjs",
-    "export:source": "node scripts/export-source.mjs"
+    "export:source": "node scripts/export-source.mjs",
+    "privacy:history": "node scripts/privacy-check.mjs --history"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",

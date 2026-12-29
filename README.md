@@ -137,7 +137,7 @@ npm run test:clean
 
 `npm test` uses deterministic, local SDK/HTTP fixtures, not personal credentials. `test:browser` launches an actual headless Chromium and isolated database, blocks all remote requests, exercises simulated COD/UPI, replacement, reload recovery, tracking and a narrow viewport. `test:clean` copies source into a new ZIP-style directory without `.env`, a database or `node_modules`, runs `npm ci`, type checks, fixtures, build and browser verification. Dependency/browser downloads require network access; the commerce tests remain offline. CI runs the same fixture/build/browser checks.
 
-The versioned evaluation set is `tests/evaluations/intent-v1.json`. Paid model evaluations are intentionally separate. Before pushing, run `npm run privacy:check` to inspect tracked files and untracked publishable candidates for private file types, credential patterns and personal filesystem paths. This is a guard, not a guarantee; review your diff too.
+The versioned evaluation set is `tests/evaluations/intent-v1.json`. Paid model evaluations are intentionally separate. Before pushing, run `npm run privacy:check` and `npm run privacy:history` to inspect tracked files and untracked publishable candidates for private file types, credential patterns and personal filesystem paths. This is a guard, not a guarantee; review your diff too.
 
 ### Backups and manual live verification
 
@@ -150,6 +150,8 @@ For a manual staging/live check: obtain approved access, connect your own accoun
 Multiple people can clone or download this repository and run independent local installations. Each person installs dependencies, creates a private `.env`, supplies their own OpenAI key if desired, and connects their own Swiggy account. No developer-owned account, shared token or hosted database is required. This does not make a shared public server multi-tenant; public hosting still requires separate authentication and tenant isolation.
 
 Only `README.md` is shared Markdown. Local handoffs, reports and notes, credentials, SQLite files, browser sessions, assistant settings, OS metadata and generated artifacts are ignored. Keep `.env.example` blank for credential fields. Source, tests, the lockfile and CI configuration remain shareable. `.gitignore` affects future additions; it does not remove previously committed data or its history. If a secret was ever committed, revoke it and clean the history before publishing. Never upload your working folder as an unfiltered ZIP. Run `npm run export:source` to create a clean temporary folder containing only privacy-checked source files, with no Git history. Review and archive that folder for a history-free download. For GitHub sharing, review the Git history too; export does not rewrite your existing repository.
+
+The repository history has been sanitized to remove local browser profiles, OS metadata and personal commit email addresses. After a history rewrite, use a fresh clone; merging an old clone can restore removed information. Future commits should use a GitHub no-reply email. GitHub-managed old pull-request refs and cached commit pages may require GitHub Support to purge; a force-push cannot delete those internal references.
 
 ## Troubleshooting
 

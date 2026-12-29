@@ -9,12 +9,15 @@ jobs:
       SQLITE_DB_PATH: /tmp/crave-ci.db
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
           cache: npm
       - run: npm ci
       - run: npm run privacy:check
+      - run: npm run privacy:history
       - run: npm run check
       - run: npm test
       - run: npm run build
