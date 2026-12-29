@@ -1,155 +1,171 @@
-# Swiggy AI Ordering Agent
+# Crave
 
-A personal food recommendation app with a CLI and a small web UI. It extracts preferences from natural language, searches menus, and compares item combinations within a budget.
+A personal, local-first Swiggy Food assistant. Describe a meal, compare menu estimates, customize a cart, review its exact bill, choose an eligible payment method, and approve each order separately. TypeScript, Express, OpenAI, MCP and SQLite; no hosted backend.
 
-## Cart review (phase 2)
+**Demo:** the credential-free sample flow includes simulated COD/UPI, order confirmation and tracking. It never submits a real purchase.
 
-New recommendation cards now include **Review order**. Older cards without restaurant/item IDs require a fresh search. Opening a review reads the selected restaurant’s `search_menu` details and does not modify the cart. You can change quantities, remove items, choose required variants, and explicitly confirm the same customizations for multiple units.
+| Capability | Demo | Live |
+| --- | --- | --- |
+| Chat, refinements, shared CLI/API ranking | Offline deterministic flow | OpenAI optional; authenticated menu reads |
+| Address, variants, add-ons, cart replacement consent | Simulated | Existing MCP adapters, read-back verification |
+| Coupons and bill | Sample charges; best supported coupon | Returned eligible codes; only read-back savings verified |
+| Final approval, durable attempts, duplicate prevention | Implemented and tested | Implemented; negotiated capability/schema gates |
+| COD, UPI app/QR, payment resolution, tracking | Simulated end to end | Adapters implemented; **authenticated live payments unverified** |
+| Reconnect and restart recovery | Tested | Exact provider order access must be proven; uncertain outcomes stay blocked |
+| Editable memory, forget, learning switch | Implemented | Separate connection scopes; no account identity guessed |
 
-Click **Update cart & verify total** to write the selected meal to Swiggy. A non-empty cart from another review requires a replacement popup showing its contents. Confirmation is tied to the cart snapshot and the exact requested selection; a changed cart requires a new confirmation. Updates are serialized per browser session and protected against stale versions and repeated request IDs. Cart writes, flushes, and coupon mutations are never retried automatically.
+Live access is an external prerequisite. An OpenAI key does **not** authorize Swiggy. Each person connects their own account and supplies their own credentials.
 
-The app immediately reads `get_food_cart` after each write. The bill displays the returned item subtotal, delivery, taxes/other charges (including packaging when combined by Swiggy), separately returned packaging, actual discount, and payable total. Missing bill fields are not replaced with guessed prices. Cart reads also accept an explicit `statusCode: 0, successful: true, data: null` empty-cart envelope or a zero item count. Missing/unknown payloads and contradictory counts are rejected before any write. Exact empty-cart messages in service replies are normalized only for cart reads when no cart contents or charges contradict them; the same replies never count as successful mutations. Cart reads retain the service envelope and delivery address, while failures identify the operation and service code with a classified reason rather than exposing raw account data. Nullable optional customization fields are normalized, and parser errors identify the failing cart field without printing account data. Totals above the chat budget are highlighted. **Demo mode uses clearly labelled sample charges and a simulated cart.**
+## Prerequisites
 
-Variant IDs use the same legacy/`variantsV2` format returned by Swiggy. Add-ons become selectable only from the live cart’s `valid_addons`, after variants are applied. Changing variants clears previous add-ons. Unknown choices, dependency violations and min/max violations are rejected before a write.
+Node **24.21.0** (also pinned in `.nvmrc`), npm and a modern browser. SQLite runs locally using `better-sqlite3`. No Docker or external database is required. Install Node with your preferred manager, or `nvm install && nvm use` when nvm is available.
 
-Coupons are fetched for the built cart. The UI shows applicability and terms, disables payment-specific offers in this phase, and applies only a server-returned eligible code. Savings are shown only when a subsequent cart read confirms a positive discount; an auto-suggested code with zero discount is not called “applied.” The Coupons & offers section stays visible even when no offers are returned or loading fails, and includes a retry button. Coupon-loading failures preserve the cart bill and show a specific error. Offers may be displayed for a returned cart with an address/item mismatch, but applying them is blocked until that cart is verified against the selected meal and address.
+## Quickstart
 
-Reviews expire after 30 minutes and are bound to the browser session, selected address, and current Swiggy connection. Reconnect/restart or address changes require a fresh review. If a write succeeds but its response is interrupted, the review is marked unverified: **Refresh live cart** reconciles its state before any further update. Closing a review does not undo a cart update. No payment or order-placement tool is called in this phase; `/api/order` remains disabled.
+From the extracted repository root:
 
-Review APIs:
-
-- `POST /api/reviews` — `{chatId, cardId}`; resolves a stored recommendation owned by this session.
-- `GET /api/reviews/:id` — current local draft, without owner/account/internal confirmation fields.
-- `POST /api/reviews/:id/cart` — versioned item quantities/choice IDs and a unique `requestId`; returns `409 REPLACE_CART` when replacement confirmation is needed.
-- `POST /api/reviews/:id/refresh` — read the current Swiggy cart and verify the selection.
-- `POST /api/reviews/:id/coupon` — `{version, requestId, couponCode}`; apply and verify an eligible coupon.
-
-Source: `src/checkout/` handles reviews, validation, normalization and persistence; `src/mcp/cart.ts` adapts Swiggy cart tools and supplies the demo simulation; `public/review.js` renders the review and replacement dialogs.
-
-The tests cover demo API/UI behavior and fixture-driven cart safety. Live tool names and customization payloads were checked against the connected MCP catalogue and [Swiggy’s cart reference](https://mcp.swiggy.com/builders/docs/reference/food/update_food_cart/). Real cart mutations are not performed by automated checks.
-
-## Chat experience (phase 1)
-
-The web app now opens as **Crave**, a responsive orange-themed chat interface with suggested prompts, a history sidebar, streamed assistant replies, clickable follow-ups, and up to five recommendation cards. There are no required budget/quantity forms in the main flow. The agent carries dish, budget, quantity, diet and exclusions across messages; it defaults to one item/person, asks for a budget when missing, and can choose a ₹350 pizza search when invited to pick anything. Multi-dish requests such as pizza and garlic bread are assembled from one restaurant. Quantity still means menu items rather than inferred portions.
-
-Conversations, selected address, and editable preferences persist in SQLite. Each browser receives a random HttpOnly session cookie; chats and in-memory Swiggy clients are scoped to that session. This is **browser-local identity, not an app account**: clearing cookies loses access to that browser's history, and another browser/device does not share it. Swiggy tokens remain in memory, so reconnect after restarting the server. Web sessions deliberately do not inherit the CLI's environment access token.
-
-The onboarding dialog connects Swiggy and selects an address. Demo mode supports the same chat UI using sample addresses and food. With an OpenAI key, the agent extracts contextual updates and streams model-generated prose; without one, deterministic parsing and text chunks keep demo mode usable. The offline parser supports common prompts/refinements rather than unrestricted language understanding. Cards show menu-based estimates, rating/ETA where available, item quantities and demo discounts. Live coupons, customization and cart totals are available through the review flow above; final order placement remains a later step. The direct-order API remains disabled; cards open a review rather than placing an order.
-
-Preferences without “today”, “tonight”, “this time”, “this order”, or “for now” are remembered automatically. Settings edits apply to new chats. Dietary/allergen filters inspect menu names; they cannot certify ingredients or cross-contamination. Always verify allergies directly with the restaurant.
-
-This remains a localhost development app. Before public hosting, add real app-account authentication, secure persistent per-user Swiggy credentials, HTTPS, appropriate session/rate limits, and a deployment-compatible database. SQLite is sufficient for the current single-instance build and needs a persistent disk and backups. No hosting deployment is included in this phase.
-
-Chat source files:
-
-- `src/chat/agent.ts` — contextual extraction, follow-ups, multi-dish candidate generation, balanced price/rating ranking, and assistant streaming.
-- `src/chat/store.ts` — SQLite browser sessions, preferences, conversations and messages.
-- `public/` — chat interface, onboarding, cards, history and settings.
-
-Chat APIs (scoped to the session cookie):
-
-- `GET/PUT /api/profile` — preferences and selected address.
-- `GET/POST /api/chats` — history and conversation creation.
-- `GET/DELETE /api/chats/:id` — conversation retrieval/deletion.
-- `POST /api/chats/:id/messages` — accepts `{ "message": "..." }`; streams SSE `status`, `delta`, and `done` events. The completed reply and cards are saved even if the browser disconnects.
-
-## Swiggy integration
-
-Live mode connects directly to **Swiggy's official Food MCP server**, `https://mcp.swiggy.com/food`, using `@modelcontextprotocol/sdk` and Streamable HTTP. There is no web scraping or separate localhost gateway.
-
-The client performs MCP initialization, discovers tools (including paginated catalogues), preserves the MCP session, and calls tools with `tools/call`. It accepts Swiggy's `{ success, data }` envelope and direct tool payloads from MCP structured content or JSON text content. Authentication uses Swiggy's dynamic client registration and OAuth PKCE endpoints; tokens remain in server memory and require sign-in again after expiry/restart. Cart/order mutations are never automatically retried. Known read-only tools reconnect and retry once on HTTP 404 to recover an expired MCP session. HTTP 429 preserves the connection and starts a per-session cooldown using `Retry-After` (seconds or HTTP date), or an increasing precautionary delay starting at 60 seconds if absent/invalid. This is an earliest retry time, not a promise that Swiggy’s quota has reset. The UI shows a live-search pause countdown while leaving chat and preferences usable. A saved delivery address is reused on page load; opening the address picker explicitly loads the address list. Search failures preserve the parsed request so “Retry last search” keeps the dish and budget. Safe rate-limit diagnostics (operation, timestamp, retry-header availability and provider request ID when present) appear in local status/logs; no tokens or raw response bodies are included. calls are not automatically replayed when the cooldown ends. Other HTTP failures report the status and tool name without exposing upstream bodies. Saved addresses are cached for five minutes; searches and menus for one minute. Identical concurrent reads share one request, and caches are isolated per client and cleared on credential changes. Cached menu prices are refreshed at expiry and remain estimates.
-
-The recommendation flow is:
-
-1. Connect Swiggy in the browser.
-2. Load saved addresses with `get_addresses`; choose one explicitly.
-3. Call `search_restaurants` with the selected `addressId` and query.
-4. Browse open restaurants using `get_restaurant_menu` with restaurant and address IDs. Both flat menus and paginated category menus are supported; duplicate item IDs are merged across categories.
-5. Compare in-stock, priced items and return a recommendation.
-
-Generating recommendations **does not update the cart or place an order**. Live recommendations skip cart-specific coupon requests. Low-level adapters for `get_food_cart`, `update_food_cart`, `fetch_food_coupons`, `place_food_order` and `track_food_order` exist, but order placement remains disabled while the cart-review flow is validated. The order adapter requires a confirmation flag; a future checkout flow must first show the actual cart, address, and available payment method to the user.
-
-## Setup
-
-Requires Node.js v24.21.0. With nvm installed, run `nvm install` and `nvm use` to select the version pinned in `.nvmrc`.
-
-```bash
-npm install
+```sh
+npm ci
 cp .env.example .env
-npm run dev:web
+# Optional: set your own OPENAI_API_KEY in .env using a text editor.
+npm start
 ```
 
-Open **http://localhost:3000**. The default is demo mode (`USE_MOCK_MCP=true`), with sample restaurants and coupons. `OPENAI_API_KEY` is optional: without it, simple keyword extraction is used.
+Open **http://localhost:3000**. `npm start` builds and starts the web app on loopback. PowerShell: use `Copy-Item .env.example .env` instead of `cp`. Demo works without any credentials. Select the sample delivery address, then try “You decide: pizza up to ₹900”.
 
-For live mode, set these values in `.env` and restart:
+For development use `npm run dev:web`. For the CLI use `npm run dev`, or `npm run build` then `npm run start:cli`. The CLI shares discovery/ranking and retains its response format; final purchases use the web review flow.
 
-```dotenv
-USE_MOCK_MCP=false
-SWIGGY_MCP_URL=https://mcp.swiggy.com/food
-SWIGGY_MCP_REDIRECT_URI=http://localhost:3000/api/mcp/auth/callback
+## Connect and order
+
+1. Choose **Use live Swiggy** in the address/onboarding dialog, or start with `USE_MOCK_MCP=false`. Click **Connect Swiggy**. Complete phone/OTP authorization on Swiggy's page, never in chat.
+2. Choose a saved address. Addresses are validated server-side; a changed address makes old cards/reviews unusable.
+3. Describe a meal. Normally up to three choices are displayed; “you decide” returns one. Open **Review order** to make a local draft.
+4. Select required variants, quantities and optional extras. **Update cart & verify total** makes an explicit cart write. An existing cart needs separate replacement consent. Inspect the refreshed fee breakdown and offers.
+5. Apply a returned eligible coupon if desired. Demo can compare its known coupon formulas; live cannot promise an exact best discount without provider quotes. No filler items or comparison cart churn occurs. Live coupon removal is disabled when the negotiated catalogue lacks a removal tool; remove it in Swiggy and refresh instead.
+6. Choose **Choose payment & review**, then an eligible method. Inspect the exact restaurant, quantities, variants, extras, full address, charges, coupon, total and method. Submit only with the amount-specific final button. General chat “yes” never buys anything.
+7. COD placement must return conclusive order evidence. UPI stays **PENDING_PAYMENT** until payment resolution and verified order status. Use the provider-issued UPI app link or QR, then **Check status / tracking** after the shown minimum interval. This custom browser does not embed the official widget or run a competing polling loop. No PIN, OTP, VPA or payment screenshot is requested.
+8. Reloading restores durable attempts. After restart, reconnect the original account. Older pending details remain isolated until Swiggy verifies access to that exact order. An interrupted response without an order ID cannot be automatically attributed: check Swiggy; further live purchases stay blocked.
+
+In Demo all order/payment outcomes are simulated and no live commerce call is made. Use **Simulate payment success & check status** to finish the UPI demonstration.
+
+### Live access and environments
+
+The [current authentication guide](https://mcp.swiggy.com/builders/docs/start/authenticate/) documents PKCE and Dynamic Client Registration. This app registers with:
+
+- Name: `Swiggy AI Ordering Agent`
+- Redirect: `http://localhost:3000/api/mcp/auth/callback`
+- Grant: `authorization_code`; public client (`token_endpoint_auth_method=none`)
+- Scope: `mcp:tools`; PKCE `S256`
+- Food endpoint: `https://mcp.swiggy.com/food`
+
+Use the exact hostname/port in the registered redirect and browser. If automatic registration or authorization is rejected, apply through [Swiggy access onboarding](https://mcp.swiggy.com/builders/docs/operate/access/) with the exact redirect, Food server, use case and expected volume. Include a demo video. If Swiggy provides an approved public client ID, set `SWIGGY_MCP_CLIENT_ID`. Do not distribute shared tokens or secrets. HTTP 403 does not establish whether a token, account permission, allowlist or provider policy caused the denial.
+
+Staging requires Swiggy allowlisting; set `SWIGGY_MCP_URL=https://mcp-staging.swiggy.com/food` **only after receiving staging access**. Production uses the default endpoint and requires separate approval. No staging or production commerce run has been performed in this implementation. Public hosting is outside this personal loopback release.
+
+## Example prompts
+
+- “Pizza and garlic bread under ₹500”
+- “Two burgers and fries under ₹500”, then “make it faster”
+- “Actually remove garlic bread”
+- “You decide”, or “show options”
+- “Pizza” (a budget is optional)
+- “No mushrooms today” (temporary), or set persistent exclusions in Preferences
+- “Second one” (resolves the latest displayed, unexpired result)
+- “Reorder my last order” (only verified saved outcomes; revalidates current menus)
+
+## Payment safety and privacy
+
+Each approval expires after two minutes and is bound to the connection, review/version, address, normalized cart/bill, coupon and payment method. Immediately before placement the server re-reads the cart, checks the hard cap in integer paise and revalidates method eligibility. A SQLite transaction consumes the approval and records a unique attempt **before** the placement call. Writes are serialized in the single local process. Remote exactly-once delivery is not promised: an interrupted request becomes UNKNOWN and is never automatically replayed.
+
+Swiggy's documented Builders Club ₹1000 live cap is also enforced. Payment-dependent discounts are not guessed: live UPI with an existing discount is blocked if the connection cannot quote that discount for UPI before placement. Choose a supported compatible method or remove the discount in Swiggy and review again. The provider has no documented atomic expected-total argument, so local checks cannot eliminate every external cart race.
+
+OpenAI receives the current request, relevant constraints and bounded recent chat context. Its usage incurs your account's API charges. Swiggy receives the delivery/cart/payment identifiers needed for requested actions; real orders cost real money. Browser payment apps receive only provider-issued instructions. QR encoding is local. Keys stay server-side; Swiggy tokens remain in memory. Restart requires login again. Payment links are never written to SQLite or chat history and may disappear on restart; use Swiggy to resume an unresolved payment rather than paying twice.
+
+Data is stored in `swiggy-agent.db` by default: chats, explicit preferences, reviews, transaction snapshots, sanitized state events and verified order outcomes. This file contains private address/order information; protect local disk access. Preferences supports correction, deletion, reset and a learning switch. Deleting a chat removes preference signals derived from it. **Forget preferences & conversations** removes personalization but retains unresolved transactions for safety. Disconnect in onboarding clears local credentials and opens a fresh scope; it does not cancel orders or revoke payment authorizations. Swiggy account/session revocation is managed in Swiggy.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[Vanilla JS chat and checkout] --> API[Express and SSE]
+  CLI[CLI / legacy API] --> Shared[Shared intent and ranking]
+  API --> Shared
+  API --> Reviews[Cart review service]
+  API --> Orders[Durable ordering state machine]
+  Shared --> MCP[Typed MCP client and schema gates]
+  Reviews --> MCP
+  Orders --> MCP
+  MCP --> Demo[Offline demo]
+  MCP --> Food[Official Food MCP]
+  Orders --> DB[(Local SQLite)]
+  Reviews --> DB
+  API --> DB
 ```
 
-Click **Connect Swiggy**, complete Swiggy's phone/OTP flow in its browser page, then choose a delivery address. No token needs to be pasted into the web UI.
+`src/chat/agent.ts` interprets set/clear/unchanged patches; `src/recommendation/service.ts` handles deterministic matching/ranking. `src/agent/orchestrator.ts` adapts that same pipeline for CLI/legacy consumers. `src/checkout/service.ts` preserves customization, cart replacement and interrupted-write reconciliation. `src/checkout/ordering.ts` owns approvals, durable attempts, payment resolution and recovery. `src/mcp/payments.ts` maps only eligible returned methods. `src/memory/sqlite.ts` applies additive versioned migrations automatically. `public/checkout.js` renders payment/recovery controls using safe text nodes. No commerce tool is executable by the model.
 
-If Swiggy says, “Local Application isn't whitelisted yet” or “This client isn't supported for Swiggy MCP sign-in yet”, that means Swiggy is rejecting the local dynamic registration flow. In that case, this project cannot complete browser sign-in with a blank or unapproved client ID. Set `SWIGGY_MCP_CLIENT_ID` to a Swiggy-approved public client, or ask Swiggy to whitelist your localhost app and redirect URI.
+Estimates cover only bounded candidates checked: up to 10 restaurants per query, existing menu pagination limits, 20,000 combinations per restaurant, 80 read operations / 90 seconds per chat search (individual requests also time out). Hard constraints filter first; score balances price, rating, ETA and bounded recency/frequency preference. “Cheaper” changes ranking without changing the hard budget. Ties use total, restaurant name and normalized items. Quantities are menu items, not inferred servings. Unknown fees stay labelled as estimates; menu-name dietary filtering cannot certify ingredients, allergens or nutrition.
 
-Swiggy must accept your **exact** redirect URI. If registration or authorization rejects the callback, follow the official authentication documentation to register/allowlist it. Use the same hostname when opening the app as in the redirect URI (`localhost` by default). Production access is managed by Swiggy; this repo does not provision it.
+## Configuration
 
-The deprecated `SWIGGY_MCP_BASE_URL` remains an optional origin fallback when `SWIGGY_MCP_URL` is absent. The obsolete `/tools/{name}/invoke` gateway contract and generic retry setting are no longer used.
+| Variable | Default / purpose |
+| --- | --- |
+| `OPENAI_API_KEY` | Empty: deterministic parsing and replies; optional in demo/live |
+| `OPENAI_MODEL` | `gpt-4.1-mini`; configurable chat model |
+| `USE_MOCK_MCP` | `true`; first-launch mode, also changeable in onboarding |
+| `PORT` | `3000`; server binds `127.0.0.1` |
+| `SQLITE_DB_PATH` | `swiggy-agent.db`; private local database |
+| `SWIGGY_MCP_URL` | `https://mcp.swiggy.com/food` |
+| `SWIGGY_MCP_CLIENT_ID` | Empty: try supported registration |
+| `SWIGGY_MCP_REDIRECT_URI` | `http://localhost:3000/api/mcp/auth/callback` |
+| `SWIGGY_MCP_ACCESS_TOKEN` | Optional CLI token only; never inherited by web sessions |
+| `SWIGGY_MCP_TIMEOUT_MS` | `15000`; request timeout, 100–120000 |
+| `SWIGGY_MCP_MAX_RESTAURANTS` | `10`; 1–10 |
 
-### CLI
+The deprecated `SWIGGY_MCP_BASE_URL` remains an origin fallback when the endpoint is unset. No flags are required beyond `.env.example`. Mode changes isolate histories/carts/reviews and do not resolve pending payments. Validation errors name fields without printing secret values. Keep `.env`, databases, backups and logs out of version control.
 
-```bash
-npm run dev
-```
+## Testing and developer onboarding
 
-Live CLI mode requires a valid `SWIGGY_MCP_ACCESS_TOKEN` in the process environment or local `.env`. It lists saved addresses for selection. Browser tokens are in the web server's memory and are not shared with a separate CLI process. For browser authentication, use web mode.
-
-### Checks
-
-```bash
+```sh
 npm run check
 npm test
 npm run build
+npx playwright install chromium
+npm run test:browser
+npm run test:clean
 ```
 
-Tests use a local HTTP MCP fixture with JSON and SSE responses. They cover initialization, tool discovery and pagination, session headers, PKCE, authentication failures, response normalization, and mutation retry/confirmation behavior. They do not place real orders or establish an authenticated Swiggy session.
+`npm test` uses deterministic, local SDK/HTTP fixtures, not personal credentials. `test:browser` launches an actual headless Chromium and isolated database, blocks all remote requests, exercises simulated COD/UPI, replacement, reload recovery, tracking and a narrow viewport. `test:clean` copies source into a new ZIP-style directory without `.env`, a database or `node_modules`, runs `npm ci`, type checks, fixtures, build and browser verification. Dependency/browser downloads require network access; the commerce tests remain offline. CI runs the same fixture/build/browser checks.
 
-## API
+The versioned evaluation set is `tests/evaluations/intent-v1.json`. Paid model evaluations are intentionally separate. Before pushing, run `npm run privacy:check` to inspect tracked files and untracked publishable candidates for private file types, credential patterns and personal filesystem paths. This is a guard, not a guarantee; review your diff too.
 
-- `GET /api/mcp/status` — demo/live mode and whether a token is available (not a live token-validity check).
-- `POST /api/mcp/auth/start` — begin browser sign-in; returns `authorizeUrl` and sets an HTTP-only state cookie.
-- `GET /api/mcp/auth/callback` — complete sign-in and return to the UI.
-- `GET /api/mcp/tools` — authenticated tool catalogue and input schemas.
-- `GET /api/addresses?page=1` — saved addresses; phone numbers are omitted.
-- `POST /api/recommend` — accepts `query`, `addressId` (required in live mode), `budget`, `quantity` (1–6), `premium`, `dislikes`, `deliveryTimeWeight`.
-- `GET /health` — local server health.
+### Backups and manual live verification
 
-This is a **local development application** bound to `127.0.0.1`. The web chat isolates browser sessions and preferences; CLI preference history remains local. Public hosting requires app-account authentication and durable per-user credential handling.
+Migrations apply automatically and add tables/indexes without deleting the original data. Stop the app before making a private database backup. Restore a backup only with the matching source version and only after reconciling unresolved purchases in Swiggy; an old snapshot can erase evidence of an in-flight order. Never delete the database to fix a migration error.
 
-## Pricing and recommendation limits
+For a manual staging/live check: obtain approved access, connect your own account, select an address, inspect the negotiated catalogue, and verify discovery. Cart updates and coupon changes require your explicit consent. Inspect the exact final summary and payment choices, then **stop before Place order / Continue to UPI**. Automated verification must never make a real purchase. Live payment behavior remains unverified until the owner independently authorizes and verifies an actual transaction.
 
-- Live prices are **menu-based estimates**, not verified checkout totals. Delivery charges, tax, packaging, variants/add-ons, and coupons are excluded. Responses mark this with `pricingIsEstimate: true`; `subtotal` and `finalPrice` retain their existing field names for compatibility. Final checkout can exceed the entered budget.
-- Live coupon data is cart/restaurant-specific and does not provide the flat discount formula used by the demo optimizer. Demo coupons are never applied to live prices. Verified discounts are available in the explicit cart-review flow, after a live cart is built.
-- The legacy recommendation API prioritizes estimated price in value mode; premium mode uses taste match, rating and delivery time. The chat ranks a balance of price and rating, with delivery-time refinements. Missing rating/time signals currently use zero internally.
-- Search considers up to 10 restaurants and at most 10 category pages / 150 unique available items per restaurant. Individual categories can also be truncated by Swiggy. Combination enumeration is capped at 20,000 candidates per restaurant, ordered by item price; it is not an exhaustive optimum for large menus.
-- Number of people currently means number of menu items; it does not infer serving sizes.
-- The web chat maintains persistent conversational state. The CLI remains a single request interface.
+### Sharing and independent installations
 
-## Code map
+Multiple people can clone or download this repository and run independent local installations. Each person installs dependencies, creates a private `.env`, supplies their own OpenAI key if desired, and connects their own Swiggy account. No developer-owned account, shared token or hosted database is required. This does not make a shared public server multi-tenant; public hosting still requires separate authentication and tenant isolation.
 
-- `src/agent/` — intent/preferences and recommendation orchestration.
-- `src/mcp/` — official MCP transport, OAuth and Food tool adapters.
-- `src/recommendation/` — deterministic combinations, ranking and demo coupon arithmetic.
-- `src/memory/` — SQLite preference storage.
-- `src/web/`, `public/` — local API and browser UI.
+Only `README.md` is shared Markdown. Local handoffs, reports and notes, credentials, SQLite files, browser sessions, assistant settings, OS metadata and generated artifacts are ignored. Keep `.env.example` blank for credential fields. Source, tests, the lockfile and CI configuration remain shareable. `.gitignore` affects future additions; it does not remove previously committed data or its history. If a secret was ever committed, revoke it and clean the history before publishing. Never upload your working folder as an unfiltered ZIP. Run `npm run export:source` to create a clean temporary folder containing only privacy-checked source files, with no Git history. Review and archive that folder for a history-free download. For GitHub sharing, review the Git history too; export does not rewrite your existing repository.
 
-## Official references
+## Troubleshooting
 
-- [Swiggy Food tools](https://mcp.swiggy.com/builders/docs/reference/food/)
-- [Authentication and redirect requirements](https://mcp.swiggy.com/builders/docs/start/authenticate/)
-- [Saved delivery addresses](https://mcp.swiggy.com/builders/docs/reference/food/get_addresses/)
-- [Restaurant search](https://mcp.swiggy.com/builders/docs/reference/food/search_restaurants/)
-- [Restaurant menu schema](https://mcp.swiggy.com/builders/docs/reference/food/get_restaurant_menu/)
+- **Invalid configuration:** fix named fields in `.env.example`; never paste keys into issues.
+- **SQLite native install failure:** verify Node 24.21.0 and platform build tools (Xcode Command Line Tools on macOS; Python/C++ tools on Windows). Re-run `npm ci`; never delete the database to fix a native module problem.
+- **Invalid callback/state:** use the exact registered localhost URL and restart Connect. OAuth state expires after ten minutes and is single-use.
+- **Expired login / 401:** reconnect, then obtain a fresh review. No write is replayed.
+- **403 / registration denied:** follow the allowlisting steps above. Local code cannot grant provider access.
+- **429:** the app respects `Retry-After` or a bounded precautionary cooldown. Wait for the displayed earliest retry; recovery is not guaranteed. Nothing automatically replays when it ends.
+- **Unavailable payment method/schema:** use another returned supported choice or finish in Swiggy. A server tool name alone does not establish input compatibility.
+- **UNKNOWN / debit without order / refund pending:** reconcile the saved attempt; check Swiggy before another order or payment. No absence or local timeout proves failure.
+- **Missing QR/link after restart:** sensitive payment instructions were intentionally not persisted. Resume in Swiggy; do not create a second charge.
+- **Browser tests cannot launch:** install Chromium with the command above; Linux CI may need `npx playwright install --with-deps chromium`.
 
-Live response formats can differ from the published reference. Adapter validation errors identify the tool and field that failed, without including account details.
+## Limitations and contributions
+
+Live OAuth, payment and provider-specific response parity require an authorized staging/live account. Missing fee quotes, coupon comparison/removal or account identity capabilities remain explicit limitations, not simulated live success. This is one local user and one running Node process, not a public/multi-instance service. No scheduling, autonomous orders, mobile application, payment secrets collection or alternate commerce provider is included.
+
+Keep changes incremental, preserve adapter contracts and data, add meaningful failure fixtures, then run the checks above. **No repository license file was present; the owner must choose a license before distribution.** No license was invented or replaced.

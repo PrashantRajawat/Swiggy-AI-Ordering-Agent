@@ -57,6 +57,7 @@ export const MOCK_RESTAURANTS: Restaurant[] = [
     items: [
       { name: "Pepperoni Pizza", price: 379, category: "Non Veg Pizza", available: true },
       { name: "Chicken Supreme Pizza", price: 399, category: "Non Veg Pizza", available: true },
+      { name: "Margherita Pizza", price: 249, category: "Veg Pizza", available: true },
       { name: "Garlic Bread", price: 149, category: "Sides", available: true },
     ],
   },
@@ -72,6 +73,11 @@ export const MOCK_RESTAURANTS: Restaurant[] = [
       { name: "Veg Loaded Pizza", price: 349, category: "Veg Pizza", available: true },
     ],
   },
+  {id:"burger-corner",name:"Burger Corner",rating:4.4,deliveryTime:18,deliveryFee:20,items:[
+    {name:"Veg Burger",price:149,category:"Burger",available:true},
+    {name:"Chicken Burger",price:179,category:"Burger",available:true},
+    {name:"French Fries",price:89,category:"Sides",available:true}
+  ]},
 ];
 
 export function normalizeQueryTokens(query: string): string[] {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
@@ -28,7 +29,7 @@ test("chat onboarding keeps address failures retryable and renders cards without
   const context = vm.createContext({
     document: { getElementById: element, createElement: (tag: string) => tag === "option" ? new Option() : new Element(), createTextNode: (text: string) => Object.assign(new Element(), { textContent: text }) },
     window: { location: { assign() { assert.fail("Retry should not reconnect"); } } },
-    TextDecoder,
+    TextDecoder, crypto:{randomUUID},
     setInterval: () => 1, clearInterval: () => {},
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} }, Intl,
     fetch: async (url: string) => {

@@ -27,13 +27,13 @@ test("offline prompts, vegetarian starters, refinements and temporary preference
   const first = await a.resolve("Vegetarian pizza under ₹400",base(),[]);
   assert.equal(first.state.diet,"vegetarian"); assert.ok(first.cards.length);
   const cheaper = await a.resolve("Show cheaper options", first.state,[]);
-  assert.deepEqual(cheaper.state.dishes,["pizza"]); assert.equal(cheaper.state.budget,320);
+  assert.deepEqual(cheaper.state.dishes,["pizza"]); assert.equal(cheaper.state.budget,400);
   const avoid = await a.resolve("No mushrooms today",first.state,[]);
   assert.ok(avoid.state.dislikes.includes("mushrooms")); assert.equal(avoid.remember.dislikes,undefined);
   const change = await a.resolve("Try another dish",first.state,[]);
   assert.equal(change.state.dishes.length,0);
   const surprise = await a.resolve("Anything is fine, surprise me",base(),[]);
-  assert.equal(surprise.state.budget,350); assert.ok(surprise.cards.length);
+  assert.equal(surprise.state.budget,undefined); assert.ok(surprise.cards.length);
 });
 test("multi-dish meals stay in one restaurant and respect a strict budget", async () => {
   const result = await agent().resolve("Pizza and garlic bread under ₹900",base(),[]);
@@ -87,7 +87,7 @@ test("missing details work without Swiggy and failed searches preserve intent fo
   const client = new UnavailableClient({ useMock: false, accessToken: "fixture-token" });
   const a = new ChatAgent(client);
   const first = await a.resolve("Pizza",base(),[]);
-  assert.match(first.text,/budget/);
+  assert.match(first.text,/address/);
   assert.equal(client.calls,0);
   let saved = first.state;
   await assert.rejects(a.resolve("Under ₹500 for two",saved,[],"home", state => { saved = state; }),/upstream rate limit/);

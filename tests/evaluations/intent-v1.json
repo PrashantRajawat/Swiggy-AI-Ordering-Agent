@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "cases": [
+    {"turns":["Two burgers and fries under ₹500","make it faster"],"dishes":["burger","fries"],"budget":500,"comparator":"lt","count":3,"faster":true},
+    {"turns":["Pizza and garlic bread up to ₹500","actually remove garlic bread"],"dishes":["pizza"],"budget":500,"comparator":"lte"},
+    {"turns":["You decide"],"maxCards":1},
+    {"turns":["Pizza","show options"],"maxCards":3},
+    {"turns":["Pizza under ₹400","show cheaper options"],"dishes":["pizza"],"budget":400,"comparator":"lt"},
+    {"turns":["Pizza up to ₹500","No mushrooms today"],"dishes":["pizza"],"budget":500,"comparator":"lte"}
+  ],
+  "permittedDiscoveryTools":["get_addresses","search_restaurants","get_restaurant_menu","search_menu","fetch_food_coupons"],
+  "forbiddenDiscoveryTools":["update_food_cart","place_food_order","check_payment_status","confirm_order"]
+}

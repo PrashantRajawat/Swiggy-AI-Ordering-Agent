@@ -3,7 +3,7 @@ import { z } from "zod";
 import { SwiggyResponseError } from "../mcp/validation";
 import { CartView, ChoiceGroup, CheckoutCoupon, ReviewItem } from "./types";
 
-const record = z.record(z.unknown());
+const record = z.record(z.string(), z.unknown());
 const identifier = z.union([z.string().min(1), z.number()]).transform(String);
 const amount = z.union([z.number(), z.string().regex(/^\d+(\.\d+)?$/).transform(Number)]).pipe(z.number().finite().nonnegative());
 const optionalAmount = amount.nullish().transform(value => value ?? undefined);
@@ -12,7 +12,7 @@ const choiceSchema = z.object({ id: identifier, name: z.string(), price: optiona
 const groupSchema = z.object({ groupId: identifier, name: z.string(), variations: z.array(choiceSchema) });
 const legacySchema = choiceSchema.extend({ groupId: identifier });
 function field<T extends z.ZodTypeAny>(schema: T, value: unknown, path: Array<string|number>): z.infer<T> {
-  const parsed = schema.safeParse(value);
+  const parsed = schema.safeParse(value,{reportInput:true});
   if (parsed.success) return parsed.data;
   throw new z.ZodError(parsed.error.issues.map(issue => ({...issue,path:[...path,...issue.path]})));
 }
@@ -183,7 +183,7 @@ function parseCheckoutCoupons(raw: unknown): CheckoutCoupon[] {
 function upstream<T>(tool: string, parse: () => T): T {
   try { return parse(); }
   catch (error) {
-    if (error instanceof z.ZodError) throw new SwiggyResponseError(tool,error.issues.slice(0,8).map(issue => issue.code === "invalid_type" ? `${issue.path.join(".") || "response"} (expected ${issue.expected}, received ${issue.received})` : `${issue.path.join(".") || "response"} (${issue.code})`));
+    if (error instanceof z.ZodError) throw new SwiggyResponseError(tool,error.issues.slice(0,8).map(issue => issue.code === "invalid_type" ? `${issue.path.join(".") || "response"} (expected ${issue.expected}, received ${typeof issue.input})` : `${issue.path.join(".") || "response"} (${issue.code})`));
     throw error;
   }
 }

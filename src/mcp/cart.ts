@@ -60,6 +60,12 @@ export class CartMcpService {
       ]}]};
     });
   }
+  async removeCoupon(addressId:string,cartId?:string):Promise<void> {
+    if(this.client.isMockMode()){const cart=demoCarts.get(this.client);if(cart)delete cart.coupon;return;}
+    const tools=await this.client.listTools();
+    if(!tools.some(t=>t.name==="remove_food_coupon"))throw new Error("Swiggy does not advertise coupon removal for this connection. Remove it in Swiggy, then refresh this review.");
+    checkMutation(await this.client.invokeTool("remove_food_coupon",{addressId,...(cartId?{cartId}:{})},()=>({})),"remove_food_coupon");
+  }
   async applyCoupon(couponCode: string, addressId: string, cartId?: string): Promise<void> {
     const value = await this.client.invokeTool("apply_food_coupon",{couponCode,addressId,...(cartId ? {cartId} : {})},() => {
       const cart = demoCarts.get(this.client);

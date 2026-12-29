@@ -1,9 +1,77 @@
+# Dependencies and generated builds
 node_modules/
 dist/
-.env
-playwright/.local-browsers/
-*.log
-swiggy-agent.db
+coverage/
+*.tsbuildinfo
 
-# Local browser session data
+# Local documentation and personal handoff/planning notes
+*.[mM][dD]
+!/README.md
+*.[mM][dD][xX]
+docs/
+notes/
+plans/
+
+# Per-person configuration and credentials; share only the blank template
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+credentials*.json
+secrets*.json
+tokens*.json
+cookies*.json
+storageState*.json
+
+# Private databases, journals, backups and exports
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.bak
+*.backup
+backups/
+data/
+exports/
+local/
+.local/
+
+# Authentication, browser sessions, screenshots, traces and test output
 .swiggy-browser-profile/
+.auth/
+playwright/.local-browsers/
+playwright/.cache/
+playwright-report/
+test-results/
+artifacts/
+screenshots/
+*.har
+*.trace
+*.log
+logs/
+
+# Local assistant/tool state and credentials
+.agents/
+.codex/
+.claude/
+.gstack/
+.aws/
+.ssh/
+
+# OS and personal editor files
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
