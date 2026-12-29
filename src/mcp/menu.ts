@@ -22,7 +22,7 @@ interface MenuCategory {
   items?: RawMenuItem[];
   subcategories?: MenuCategory[];
 }
-const categorySchema: z.ZodType<MenuCategory, z.ZodTypeDef, unknown> = z.lazy(() => z.object({
+const categorySchema: z.ZodType<MenuCategory> = z.lazy(() => z.object({
   title: z.string(),
   items: z.array(itemSchema).optional(),
   subcategories: z.array(categorySchema).optional(),

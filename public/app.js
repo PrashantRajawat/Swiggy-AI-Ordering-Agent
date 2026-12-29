@@ -44,7 +44,7 @@ function node(tag, className, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
-function money(value) { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value); }
+function money(value) { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(value); }
 function scrollBottom() { $('conversation').scrollTop = $('conversation').scrollHeight; }
 function setBusy(value) {
   sending = value;
@@ -193,6 +193,7 @@ function renderCard(card, index) {
     $('message').value = `From ${card.restaurant}, `; $('message').focus();
     $('chat-status').textContent = 'Describe what to change, such as quantity or ingredients. I’ll search again.';
   });
+  if(card.reason) body.append(node('p','card-note',card.reason));
   const canReview = Boolean(card.restaurantId && card.items.every(item => item.id));
   const review = node('button', '', canReview ? 'Review order' : 'Search again to review'); review.disabled = !canReview;
   review.addEventListener('click', () => { if (!sending) void openReview(card.id); });
@@ -211,7 +212,7 @@ async function sendMessage(text) {
     $('message').value = ''; $('message').style.height = 'auto';
     temporary = renderMessage({ role: 'assistant', text: '' });
     scrollBottom();
-    const response = await fetch(`/api/chats/${activeChat.id}/messages`, json('POST', { message: text }));
+    const response = await fetch(`/api/chats/${activeChat.id}/messages`, json('POST', { message: text, messageId: crypto.randomUUID() }));
     if (!response.ok) {
       const data = await response.json();
       if (response.status === 429) startCooldown(data.retryAt);
@@ -314,4 +315,4 @@ async function init() {
   if (!profile.addressId || (mode === 'live' && !authenticated)) $('onboarding').showModal();
   setBusy(false);
 }
-void init().catch(showError);
+const appReady=init().catch(showError);

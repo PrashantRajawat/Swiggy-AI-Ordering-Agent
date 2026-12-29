@@ -945,3 +945,5 @@ select {
   .review-item-heading { flex-direction: column; gap: 7px; }
   .review-buttons { flex-direction: column; align-items: stretch; }
 }
+
+.order-history{padding:0 1rem}.order-status-card{border:1px solid #ddd;border-radius:12px;padding:1rem;margin:.5rem auto;max-width:900px;background:#fff}.order-status-card button,.payment-options button{margin:.4rem}.final-summary{border:2px solid #fc681b;border-radius:12px;padding:1rem;margin:1rem 0}.final-summary p{overflow-wrap:anywhere}.payment-qr{max-width:240px;width:100%}#review-payment{overflow-wrap:anywhere}#review-payment a{display:block;margin:1rem 0}.order-status-card p{margin:.5rem 0}

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -43,7 +44,7 @@ const READ_ONLY_TOOLS = new Set(["search_menu", "get_addresses", "search_restaur
 export function decodeToolResult(raw: unknown, options: { tool?: string } = {}): unknown {
   const result = z.object({
     isError: z.boolean().optional(),
-    structuredContent: z.record(z.unknown()).optional(),
+    structuredContent: z.record(z.string(), z.unknown()).optional(),
     content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
   }).parse(raw);
   if (result.isError) throw new Error("Swiggy could not complete the tool call. Please try again.");
@@ -83,6 +84,8 @@ export function decodeToolResult(raw: unknown, options: { tool?: string } = {}):
 }
 
 export class SwiggyMcpClient {
+  private readonly readBudget=new AsyncLocalStorage<{calls:number;deadline:number}>();
+  async withReadBudget<T>(operation:()=>Promise<T>):Promise<T> {return this.readBudget.run({calls:0,deadline:Date.now()+90000},operation);}
   private readonly config: SwiggyMcpConfig;
   private client?: Client;
   private connection?: Promise<Client>;
@@ -117,6 +120,11 @@ export class SwiggyMcpClient {
     }
   }
 
+  async disconnect(): Promise<void> {
+    this.config.accessToken=undefined; this.expiresAt=undefined;
+    this.accountKey=randomBytes(16).toString("hex");this.cache.clear();this.inFlight.clear();this.oauthSessions.clear();
+    await this.close();
+  }
   isMockMode(): boolean { return this.config.useMock; }
   hasAccessToken(): boolean {
     return Boolean(this.config.accessToken) && (!this.expiresAt || Date.now() < this.expiresAt);
@@ -159,7 +167,7 @@ export class SwiggyMcpClient {
           : typeof payload.error === "string" ? payload.error
           : typeof payload.message === "string" ? payload.message
           : "";
-        if (errorText) detail = `: ${errorText}`;
+        if (/whitelist|not supported|not approved/i.test(errorText)) detail = ": Local client or redirect is not approved";
       } catch {
         // Swiggy may return a non-JSON error body or a generic HTML page.
       }
@@ -303,7 +311,16 @@ export class SwiggyMcpClient {
     });
   }
 
+  async validateToolInput(name:string,input:Record<string,unknown>):Promise<void> {
+    if(this.isMockMode())return;
+    await this.connect();const tool=this.toolCatalog.find(t=>t.name===name);
+    if(!tool)throw new Error(`Swiggy does not currently advertise the ${name} tool.`);
+    const {AjvJsonSchemaValidator}=await import("@modelcontextprotocol/sdk/validation/ajv");
+    if(!new AjvJsonSchemaValidator().getValidator(tool.inputSchema as Record<string,unknown>)(input).valid)throw new Error(`Swiggy ${name} input does not match its negotiated schema. No tool was called.`);
+  }
   async invokeTool<T>(name: string, input: Record<string, unknown>, mockHandler: () => Promise<T> | T): Promise<T> {
+    const budget=this.readBudget.getStore();
+    if(budget && (++budget.calls>80 || Date.now()>budget.deadline)) throw new Error("Search budget exhausted after checking bounded candidates. Refine the dish or restaurant and try again.");
     if (this.isMockMode()) return mockHandler();
     const ttl = CACHE_TTLS[name];
     const key = JSON.stringify([name, input]);
@@ -315,7 +332,7 @@ export class SwiggyMcpClient {
     const operation = this.authenticated(async () => {
       const call = async () => {
         const client = await this.connect();
-        if (!this.toolCatalog.some((tool) => tool.name === name)) throw new Error(`Swiggy does not currently advertise the ${name} tool.`);
+        await this.validateToolInput(name,input);
         return client.callTool({ name, arguments: input }, undefined, { timeout: this.config.timeoutMs });
       };
       let result;

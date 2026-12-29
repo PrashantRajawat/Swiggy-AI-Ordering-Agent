@@ -15,7 +15,7 @@ export interface CartView {
 export interface CheckoutCoupon { code: string; title: string; description: string; eligible: boolean; reason?: string }
 export interface ReviewDraft {
   id: string; version: number; expiresAt: number; owner: string; account: string; addressId: string; addressLabel?: string;
-  restaurantId: string; restaurant: string; budget?: number; items: ReviewItem[];
+  restaurantId: string; restaurant: string; budget?: number; comparator?: "lt" | "lte"; items: ReviewItem[];
   status: "draft" | "verified" | "uncertain"; cart?: CartView; coupons: CheckoutCoupon[]; couponState?: "not_loaded" | "loaded" | "failed"; couponError?: string; warning?: string;
   ownedCartHash?: string; lastRequestId?: string; lastRequestHash?: string; pendingReplacement?: { token: string; cartHash: string; requestHash: string };
 }

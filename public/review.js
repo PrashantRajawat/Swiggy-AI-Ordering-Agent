@@ -36,11 +36,13 @@ async function openReview(cardId) {
     const result = await reviewApi('/api/reviews',{chatId:activeChat.id,cardId});
     if (sequence !== reviewSequence) return;
     reviewModel = result; renderReview();
+    if(typeof invalidateApproval==='function') invalidateApproval();
   } catch(error) { if (sequence === reviewSequence) $('review-status').textContent = error.message; }
   finally { if (sequence === reviewSequence) setReviewBusy(false); }
 }
 function markReviewDirty() {
   reviewDirty = true;
+  if(typeof invalidateApproval==='function') invalidateApproval();
   $('review-status').textContent = 'You have changes. Update the cart to verify availability and the new total.';
   renderBill();
 }
@@ -153,12 +155,18 @@ function renderCoupons(){
   retry.disabled=reviewBusy || reviewDirty || reviewModel.status==='uncertain';
   retry.addEventListener('click',()=>void runReviewAction('refresh'));
   target.append(retry);
+  if(reviewModel.status==='verified' && !reviewDirty){
+    const best=node('button','subtle','Apply best supported coupon');best.disabled=reviewBusy;
+    best.addEventListener('click',()=>void runReviewAction('best-coupon',{version:reviewModel.version,requestId:crypto.randomUUID()}));target.append(best);
+    if(reviewModel.cart?.pricing?.discount>0){const remove=node('button','subtle','Remove coupon');remove.disabled=reviewBusy;
+      remove.addEventListener('click',()=>{if(window.confirm('Remove this discount and verify the new total?'))void runReviewAction('remove-coupon',{version:reviewModel.version,requestId:crypto.randomUUID()});});target.append(remove);}
+  }
   for(const coupon of coupons){
     const section=node('section','review-coupon');section.append(node('strong','',`${coupon.code} · ${coupon.title}`),node('p','settings-note',coupon.description));
     if(coupon.reason) section.append(node('p','settings-note',coupon.reason));
     const button=node('button','subtle',reviewModel.cart?.pricing?.coupon===coupon.code ? 'Applied' : 'Apply coupon');
     button.disabled=reviewBusy || reviewDirty || !coupon.eligible || reviewModel.status!=='verified' || reviewModel.cart?.pricing?.coupon===coupon.code;
-    button.addEventListener('click',()=>void runReviewAction('coupon',{version:reviewModel.version,requestId:crypto.randomUUID(),couponCode:coupon.code}));section.append(button);target.append(section);
+    button.addEventListener('click',()=>{if(reviewModel.cart?.pricing?.discount>0 && !window.confirm('This replaces your current discount. Exact comparison may be unavailable. Apply this coupon and verify the bill?'))return;void runReviewAction('coupon',{version:reviewModel.version,requestId:crypto.randomUUID(),couponCode:coupon.code});});section.append(button);target.append(section);
   }
 }
 async function runReviewAction(action,body={}){
@@ -167,6 +175,7 @@ async function runReviewAction(action,body={}){
   try{
     reviewModel=await reviewApi(`/api/reviews/${reviewModel.id}/${action}`,body);
     reviewDirty=false;replacement=undefined;renderReview();
+    if(typeof invalidateApproval==='function') invalidateApproval();
   }catch(error){
     if(error.code==='REPLACE_CART'){
       replacement={body,token:error.detail.token};$('existing-cart').replaceChildren();

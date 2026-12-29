@@ -1,10 +1,10 @@
 import { Preferences } from "../models/user";
 
 export function parseBudgetFromText(message: string): number | undefined {
-  const budgetMatch = message.match(/(?:₹|rs\.?|rupees?)\s*(\d{2,5})|\b(\d{2,5})\b/i);
+  const budgetMatch = message.match(/(?:₹|\brs\.?|\binr|rupees?|budget(?: (?:of|to))?|under|below|up to|upto|less than)\s*(?:₹|rs\.?|inr)?\s*(\d{1,5}(?:\.\d{1,2})?)/i) ?? message.trim().match(/^(\d{1,5}(?:\.\d{1,2})?)$/);
   if (!budgetMatch) return undefined;
-  const value = Number(budgetMatch[1] ?? budgetMatch[2]);
-  return Number.isFinite(value) ? value : undefined;
+  const value = Number(budgetMatch[1]);
+  return Number.isFinite(value) && value>0 ? value : undefined;
 }
 
 export function parseQuantityFromText(message: string): number | undefined {

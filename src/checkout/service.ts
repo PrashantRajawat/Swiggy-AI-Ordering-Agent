@@ -13,7 +13,7 @@ export class ReviewError extends Error {
 export const selectionSchema = z.object({
   version:z.number().int().nonnegative(), requestId:z.string().uuid(), replaceToken:z.string().uuid().optional(),
   items:z.array(z.object({id:z.string().min(1).max(200),quantity:z.number().int().min(1).max(6),
-    variants:z.record(z.string().max(200)).default({}),addons:z.record(z.array(z.string().max(200)).max(30)).default({}),reuseConfirmed:z.boolean().default(false)})).min(1).max(6),
+    variants:z.record(z.string(), z.string().max(200)).default({}),addons:z.record(z.string(), z.array(z.string().max(200)).max(30)).default({}),reuseConfirmed:z.boolean().default(false)})).min(1).max(6),
 });
 type Update = z.infer<typeof selectionSchema>;
 function requestHash(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
@@ -21,15 +21,17 @@ export class ReviewService {
   private readonly cart: CartMcpService;
   constructor(private readonly client: SwiggyMcpClient) { this.cart = new CartMcpService(client); }
   assertAccount(draft: ReviewDraft, addressId?: string): void {
+    if(draft.expiresAt<=Date.now()) throw new ReviewError("This review expired. Open a new review.",409,"STALE_REVIEW");
     if (!this.client.isMockMode() && !this.client.hasAccessToken()) throw new SwiggyAuthError("Connect Swiggy before reviewing a live cart.");
     if (draft.account !== this.client.getAccountKey()) throw new ReviewError("Your Swiggy connection changed. Open a fresh review from the card.");
     if (addressId && addressId !== draft.addressId) throw new ReviewError("Your delivery address changed. Open a fresh review to recalculate the bill.");
   }
-  async create(owner: string, card: FoodCard, addressId: string, addressLabel?: string, budget?: number): Promise<ReviewDraft> {
+  async create(owner: string, card: FoodCard, addressId: string, addressLabel?: string, budget?: number, comparator?: "lt" | "lte"): Promise<ReviewDraft> {
+    if(card.createdAt && Date.now()-card.createdAt>30*60000) throw new ReviewError("This recommendation expired. Search again.");
     if (!card.restaurantId || card.items.some(i => !i.id)) throw new ReviewError("This older recommendation has no cart item IDs. Search again for a fresh card.");
     if (card.addressId && card.addressId !== addressId) throw new ReviewError("This card was recommended for a different address. Search again at your selected address.");
     const draft: ReviewDraft = { id:randomUUID(),version:0,expiresAt:Date.now()+30*60000,owner,account:this.client.getAccountKey(),
-      addressId,addressLabel,restaurantId:card.restaurantId,restaurant:card.restaurant,budget,items:[],status:"draft",coupons:[],couponState:"not_loaded" };
+      addressId,addressLabel,restaurantId:card.restaurantId,restaurant:card.restaurant,budget,comparator,items:[],status:"draft",coupons:[],couponState:"not_loaded" };
     this.assertAccount(draft,addressId);
     for (const item of card.items) {
       const raw = await this.cart.details(card.restaurantId,addressId,item.id!,item.name);
@@ -137,6 +139,22 @@ export class ReviewService {
   }
   async refresh(draft: ReviewDraft): Promise<ReviewDraft> {
     this.assertAccount(draft); return this.finish(draft,await this.read(draft));
+  }
+  async removeCoupon(draft:ReviewDraft,version:number):Promise<ReviewDraft>{
+    this.assertAccount(draft);
+    if(draft.version!==version || draft.status!=="verified")throw new ReviewError("Refresh this review first.");
+    const current=await this.read(draft);if(cartHash(current)!==draft.ownedCartHash)throw new ReviewError("Cart changed. Refresh before removing a coupon.");
+    draft.status="uncertain";saveReview(draft);
+    try{await this.cart.removeCoupon(draft.addressId,current.id);return await this.finish(draft,await this.read(draft));}
+    catch(error){draft.warning="Coupon removal was requested. Refresh to reconcile the cart; if unsupported, remove it in Swiggy.";saveReview(draft);throw error;}
+  }
+  async bestCoupon(draft:ReviewDraft,version:number,requestId:string):Promise<ReviewDraft>{
+    this.assertAccount(draft);
+    if(!this.client.isMockMode())throw new ReviewError("Exact coupon comparison is unavailable for this connection. Only the current cart discount is verified. Choose an eligible returned coupon explicitly; the app will not churn your cart to compare offers.",409,"UNSUPPORTED_CAPABILITY");
+    const subtotal=draft.cart?.pricing?.subtotal??0;
+    const scores=draft.coupons.filter(c=>c.eligible).map(c=>({code:c.code,saving:c.code==="DEMO50"?50:c.code==="DEMO10"?Math.min(100,Math.round(subtotal*.1)):0})).sort((a,b)=>b.saving-a.saving);
+    const best=scores[0];if(!best || best.saving<=(draft.cart?.pricing?.discount??0))return draft;
+    return this.applyCoupon(draft,best.code,version,requestId);
   }
   async applyCoupon(draft: ReviewDraft, code: string, version: number, requestId: string): Promise<ReviewDraft> {
     this.assertAccount(draft);
