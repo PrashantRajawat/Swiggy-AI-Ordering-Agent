@@ -157,6 +157,7 @@ The repository history has been sanitized to remove local browser profiles, OS m
 
 - **Invalid configuration:** fix named fields in `.env.example`; never paste keys into issues.
 - **SQLite native install failure:** verify Node 24.21.0 and platform build tools (Xcode Command Line Tools on macOS; Python/C++ tools on Windows). Re-run `npm ci`; never delete the database to fix a native module problem.
+- **“Requests must come from this app”:** open `http://localhost:3000` through the running server and use the same hostname as your configured callback. Restart after updating the code. Top-level login redirects and home-page navigation are allowed; cross-site API requests remain blocked.
 - **Invalid callback/state:** use the exact registered localhost URL and restart Connect. OAuth state expires after ten minutes and is single-use.
 - **Expired login / 401:** reconnect, then obtain a fresh review. No write is replayed.
 - **403 / registration denied:** follow the allowlisting steps above. Local code cannot grant provider access.

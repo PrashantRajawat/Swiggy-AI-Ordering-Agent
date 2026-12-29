@@ -1,3 +1,4 @@
+import { navigationRequest } from "./helpers/navigation";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -49,6 +50,18 @@ test("web demo returns recommendations without Swiggy access and validates input
     assert.equal((await fetch(`${base}/api/mcp/auth/start`)).status, 404);
     assert.equal((await fetch(`${base}/api/recommend`, { method: "POST", headers: { Origin: "https://unrelated.example" } })).status, 403);
     assert.equal((await fetch(`${base}/`)).status, 200);
+    const navigation = { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
+    assert.equal((await navigationRequest(`${base}/`, {headers:navigation})).status,200);
+    assert.equal((await navigationRequest(`${base}/?connected=1`, {headers:{...navigation,Origin:"https://mcp.swiggy.com"}})).status,200);
+    // Read APIs and writes remain protected, even when navigation headers are supplied.
+    assert.equal((await navigationRequest(`${base}/api/profile`, {headers:navigation})).status,403);
+    assert.equal((await navigationRequest(`${base}/`, {headers:{"Sec-Fetch-Site":"cross-site","Sec-Fetch-Dest":"iframe","Sec-Fetch-Mode":"navigate"}})).status,403);
+    assert.equal((await navigationRequest(`${base}/api/chats`, {method:"POST",headers:{...navigation,"Content-Type":"application/json"},body:"{}"})).status,403);
+    assert.equal((await navigationRequest(`${base}/api/profile`, {method:"DELETE",headers:navigation})).status,403);
+    assert.equal((await navigationRequest(`${base}/api/mcp/auth/callback?code=fixture&state=fixture`, {headers:{"Sec-Fetch-Site":"cross-site","Sec-Fetch-Mode":"cors","Sec-Fetch-Dest":"empty"}})).status,403);
+    const invalidCallback=await navigationRequest(`${base}/api/mcp/auth/callback`,{headers:navigation});
+    assert.equal(invalidCallback.status,400);
+    assert.equal(invalidCallback.headers.get("cache-control"),"no-store");
   } finally {
     if (child.exitCode === null) {
       const stopped = once(child, "exit");

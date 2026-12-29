@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { localRequestGuard } from "./security";
 import { validateConfig } from "../config";
 import { OrderingService, assertNoPending, getAttempt, listAttempts, publicAttempt, instructions, submitSchema, saveAttempt } from "../checkout/ordering";
 import { db } from "../memory/sqlite";
@@ -28,18 +29,7 @@ function context(res: express.Response): { owner: string; client: SwiggyMcpClien
   if (!client) { client = new SwiggyMcpClient({ accessToken: undefined,useMock:res.locals.mode==="mock" }); clients.set(owner, client); }
   return { owner, client };
 }
-app.use((req, res, next) => {
-  const hosts = [`localhost:${port}`, `127.0.0.1:${port}`];
-  if (!hosts.includes(req.headers.host ?? "")) { res.status(403).json({ error: "Open this app through localhost." }); return; }
-  if (req.headers["sec-fetch-site"]==="cross-site") {res.status(403).json({error:"Requests must come from this app."});return;}
-  if (req.headers.origin && !hosts.some(host => req.headers.origin === `http://${host}`)) { res.status(403).json({ error: "Requests must come from this app." }); return; }
-  if (["POST","PUT","DELETE"].includes(req.method) && req.method!=="DELETE" && !req.is("application/json")) {res.status(415).json({error:"Send application/json."});return;}
-  res.setHeader("Cache-Control", "no-store");
-  res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
-  next();
-});
+app.use(localRequestGuard(port));
 app.use(express.json({ limit: "16kb" }));
 app.use(express.static(path.resolve(process.cwd(), "public")));
 app.use("/api", (req, res, next) => {
